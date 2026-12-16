@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.LiveCaptions</string>
+<key>CFBundleName</key><string>LiveCaptions</string>
+<key>CFBundleExecutable</key><string>LiveCaptions</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>LSUIElement</key><true/>
+<key>NSAudioCaptureUsageDescription</key><string>擷取所選瀏覽器播放的音訊，將測試錄音儲存在這台 Mac 供回放。</string>
+</dict></plist>

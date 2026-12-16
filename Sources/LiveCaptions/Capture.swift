@@ -1,0 +1,149 @@
+import Foundation
+import CoreAudio
+import AudioToolbox
+import CaptureCore
+
+struct CaptureError: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+private func check(_ status: OSStatus, _ operation: String) throws {
+    if status != noErr { throw CaptureError("\(operation) 失敗（\(status)）") }
+}
+
+private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                               mElement: kAudioObjectPropertyElementMain)
+}
+
+private func property<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                         _ initial: T) throws -> T {
+    var key = address(selector)
+    var value = initial
+    var size = UInt32(MemoryLayout<T>.size)
+    try withUnsafeMutablePointer(to: &value) {
+        try check(AudioObjectGetPropertyData(object, &key, 0, nil, &size, $0), "讀取音訊屬性")
+    }
+    return value
+}
+
+func playingProcesses() throws -> [AudioObjectID: String] {
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    var key = address(kAudioHardwarePropertyProcessObjectList)
+    var size: UInt32 = 0
+    try check(AudioObjectGetPropertyDataSize(system, &key, 0, nil, &size), "取得音訊程序數")
+    guard size > 0 else { return [:] }
+    var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    try check(AudioObjectGetPropertyData(system, &key, 0, nil, &size, &ids), "取得音訊程序")
+    var playing: [AudioObjectID: String] = [:]
+    for id in ids {
+        guard let active = try? property(id, kAudioProcessPropertyIsRunningOutput, UInt32(0)),
+              let bundle = try? property(id, kAudioProcessPropertyBundleID, Optional<Unmanaged<CFString>>.none)
+        else { continue }
+        let name = bundle.takeRetainedValue() as String
+        if active != 0 { playing[id] = name }
+    }
+    return playing
+}
+
+// Only the serial IO queue writes this state. Read it after stopping and draining IO.
+private final class Writer: @unchecked Sendable {
+    let file: ExtAudioFileRef
+    let stride: UInt32
+    var status: OSStatus = noErr
+
+    init(file: ExtAudioFileRef, stride: UInt32) {
+        self.file = file
+        self.stride = stride
+    }
+
+    func append(_ input: UnsafePointer<AudioBufferList>) {
+        guard status == noErr, input.pointee.mNumberBuffers > 0,
+              let frames = frameCount(bytes: input.pointee.mBuffers.mDataByteSize,
+                                      bytesPerFrame: stride) else { return }
+        status = ExtAudioFileWriteAsync(file, frames, input)
+    }
+}
+
+final class Capture {
+    private var tap: AudioObjectID = 0
+    private var device: AudioObjectID = 0
+    private var proc: AudioDeviceIOProcID?
+    private var writer: Writer?
+    private let queue = DispatchQueue(label: "local.LiveCaptions.io")
+
+    func start(_ browser: Browser, url: URL) throws {
+        guard tap == 0 else { throw CaptureError("正在錄音") }
+        let ids = try playingProcesses().filter { browser.accepts($0.value, playing: true) }.map { $0.key }
+        guard !ids.isEmpty else { throw CaptureError("請先在 \(browser.rawValue) 播放有聲影片") }
+        let description = CATapDescription(stereoMixdownOfProcesses: ids)
+        description.isPrivate = true
+        description.muteBehavior = .unmuted
+        description.name = "LiveCaptions"
+        do {
+            try check(AudioHardwareCreateProcessTap(description, &tap), "建立音訊擷取")
+            let config: [String: Any] = [
+                kAudioAggregateDeviceNameKey: "LiveCaptions",
+                kAudioAggregateDeviceUIDKey: UUID().uuidString,
+                kAudioAggregateDeviceIsPrivateKey: true,
+                kAudioAggregateDeviceTapAutoStartKey: true,
+                kAudioAggregateDeviceTapListKey: [[
+                    kAudioSubTapUIDKey: description.uuid.uuidString,
+                    kAudioSubTapDriftCompensationKey: true
+                ]]
+            ]
+            try check(AudioHardwareCreateAggregateDevice(config as CFDictionary, &device), "建立音訊裝置")
+            var format = try property(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription())
+            guard format.mFormatID == kAudioFormatLinearPCM, format.mBytesPerFrame > 0,
+                  format.mSampleRate > 0 else { throw CaptureError("不支援此音訊格式") }
+            var disk = format
+            disk.mFormatFlags &= ~kAudioFormatFlagIsNonInterleaved
+            if format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 {
+                disk.mBytesPerFrame *= disk.mChannelsPerFrame
+                disk.mBytesPerPacket *= disk.mChannelsPerFrame
+            }
+            var output: ExtAudioFileRef?
+            try check(ExtAudioFileCreateWithURL(url as CFURL, kAudioFileCAFType, &disk, nil, 0, &output), "建立錄音檔")
+            guard let output else { throw CaptureError("無法開啟錄音檔") }
+            let sink = Writer(file: output, stride: format.mBytesPerFrame)
+            writer = sink
+            try check(ExtAudioFileSetProperty(output, kExtAudioFileProperty_ClientDataFormat,
+                                              UInt32(MemoryLayout.size(ofValue: format)), &format), "設定錄音格式")
+            try check(ExtAudioFileWriteAsync(output, 0, nil), "準備寫檔")
+            try check(AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue) { _, input, _, _, _ in
+                sink.append(input)
+            }, "註冊音訊回呼")
+            try check(AudioDeviceStart(device, proc), "開始錄音")
+        } catch {
+            try? stop()
+            throw error
+        }
+    }
+
+    func stop() throws {
+        var results: [(OSStatus, String)] = []
+        if let proc {
+            results.append((AudioDeviceStop(device, proc), "停止錄音"))
+            results.append((AudioDeviceDestroyIOProcID(device, proc), "移除回呼"))
+            self.proc = nil
+        }
+        queue.sync {}
+        if let writer {
+            results.append((writer.status, "寫入錄音"))
+            results.append((ExtAudioFileDispose(writer.file), "儲存錄音"))
+            self.writer = nil
+        }
+        if device != 0 {
+            results.append((AudioHardwareDestroyAggregateDevice(device), "移除裝置"))
+            device = 0
+        }
+        if tap != 0 {
+            results.append((AudioHardwareDestroyProcessTap(tap), "結束擷取"))
+            tap = 0
+        }
+        for (status, operation) in results { try check(status, operation) }
+    }
+
+    deinit { try? stop() }
+}
