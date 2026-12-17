@@ -1,14 +1,12 @@
 import AppKit
-import SwiftUI
 import AVFoundation
 import CaptureCore
 
-@MainActor
-final class Recorder: ObservableObject {
-    @Published var browser = Browser.chrome
-    @Published var message = "請先播放有聲影片"
-    @Published var recording = false
-    @Published var saved: URL?
+final class Recorder: NSObject {
+    var browser = Browser.chrome
+    var message = "請先播放有聲影片"
+    var recording = false
+    var saved: URL?
     private let capture = Capture()
     private var current: URL?
     private var player: AVAudioPlayer?
@@ -85,34 +83,131 @@ final class Recorder: ObservableObject {
     }
 }
 
-@main
-struct LiveCaptions: App {
-    @StateObject private var recorder = Recorder()
+// macOS 27 MenuBarAgent drops status items that have no visibility/position
+// record yet ("No server elements for status item"), so the icon never renders.
+// Seed the same defaults MenuBarAgent looks for before the item is created,
+// then create it length-0 first with autosaveName set before sizing.
+enum StatusItemPlacement {
+    static let autosaveName = "local.LiveCaptions.statusItem"
 
-    var body: some Scene {
-        MenuBarExtra("LiveCaptions", systemImage: recorder.recording ? "record.circle.fill" : "waveform") {
-            Text(recorder.message)
-            Picker("瀏覽器", selection: $recorder.browser) {
-                ForEach(Browser.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.disabled(recorder.recording)
-            if recorder.browser == .safari {
-                Text("可能同時錄到其他 WebKit App，請先暫停其播放")
-            }
-            if recorder.recording {
-                Button("停止並存檔") { recorder.stop() }
-            } else {
-                Button("查看發聲程序") { recorder.inspectPlayback() }
-                Button("開始錄音") { recorder.start() }
-                if let url = recorder.saved {
-                    Button("回放錄音") { recorder.replay() }
-                    Button("在 Finder 顯示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                }
-            }
-            Divider()
-            Button("結束") {
-                recorder.stop()
-                NSApp.terminate(nil)
+    static func seedDefaults(_ defaults: UserDefaults = .standard) {
+        let visibleKey = "NSStatusItem VisibleCC \(autosaveName)"
+        let positionKey = "NSStatusItem Preferred Position \(autosaveName)"
+        if defaults.object(forKey: visibleKey) == nil {
+            defaults.set(true, forKey: visibleKey)
+        }
+        if defaults.object(forKey: positionKey) == nil {
+            defaults.set(450.0, forKey: positionKey)
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    let recorder = Recorder()
+    var item: NSStatusItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        StatusItemPlacement.seedDefaults()
+
+        let item = NSStatusBar.system.statusItem(withLength: 0)
+        item.autosaveName = StatusItemPlacement.autosaveName
+        item.isVisible = true
+        if let button = item.button {
+            updateIcon(button)
+            button.toolTip = "LiveCaptions"
+            button.setAccessibilityTitle("LiveCaptions")
+        }
+        item.length = NSStatusItem.variableLength
+
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        self.item = item
+    }
+
+    private func updateIcon(_ button: NSStatusBarButton) {
+        let name = recorder.recording ? "record.circle.fill" : "waveform"
+        if let image = NSImage(systemSymbolName: name, accessibilityDescription: "LiveCaptions") {
+            image.isTemplate = true
+            button.image = image
+            button.title = ""
+        } else {
+            button.title = "LC"
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        recorder.stop()
+    }
+
+    // Rebuild every time the menu opens so state (recording/saved/message) is current.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if let button = item?.button { updateIcon(button) }
+        menu.removeAllItems()
+
+        let headline = NSMenuItem(title: recorder.message, action: nil, keyEquivalent: "")
+        headline.isEnabled = false
+        menu.addItem(headline)
+
+        menu.addItem(.separator())
+        for browser in Browser.allCases {
+            let entry = NSMenuItem(title: browser.rawValue, action: #selector(pickBrowser(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = browser.rawValue
+            entry.state = browser == recorder.browser ? .on : .off
+            entry.isEnabled = !recorder.recording
+            menu.addItem(entry)
+        }
+        if recorder.browser == .safari {
+            let warning = NSMenuItem(title: "可能同時錄到其他 WebKit App，請先暫停其播放", action: nil, keyEquivalent: "")
+            warning.isEnabled = false
+            menu.addItem(warning)
+        }
+
+        menu.addItem(.separator())
+        if recorder.recording {
+            menu.addItem(actionItem("停止並存檔", #selector(stopRecording)))
+        } else {
+            menu.addItem(actionItem("查看發聲程序", #selector(inspect)))
+            menu.addItem(actionItem("開始錄音", #selector(startRecording)))
+            if let url = recorder.saved {
+                menu.addItem(actionItem("回放錄音", #selector(replayRecording)))
+                let reveal = actionItem("在 Finder 顯示", #selector(reveal(_:)))
+                reveal.representedObject = url
+                menu.addItem(reveal)
             }
         }
+
+        menu.addItem(.separator())
+        menu.addItem(actionItem("結束", #selector(quit)))
+    }
+
+    private func actionItem(_ title: String, _ action: Selector) -> NSMenuItem {
+        let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        entry.target = self
+        return entry
+    }
+
+    @objc private func pickBrowser(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let browser = Browser(rawValue: raw) else { return }
+        recorder.browser = browser
+    }
+
+    @objc private func inspect() { recorder.inspectPlayback() }
+    @objc private func startRecording() { recorder.start() }
+    @objc private func stopRecording() { recorder.stop() }
+    @objc private func replayRecording() { recorder.replay() }
+
+    @objc private func reveal(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    @objc private func quit() {
+        recorder.stop()
+        NSApp.terminate(nil)
     }
 }
