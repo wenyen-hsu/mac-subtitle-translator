@@ -53,3 +53,12 @@ import CaptureCore
     #expect(containsSignal([0, -0.25, 0]))
     #expect(containsSignal([0.25]))
 }
+
+@Test func systemSettingsDeepLinks() {
+    #expect(SystemSettingsPane.translationLanguages.url.absoluteString ==
+        "x-apple.systempreferences:com.apple.Localization-Settings.extension?translation")
+    #expect(SystemSettingsPane.systemAudioCapture.url.absoluteString ==
+        "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AudioCapture")
+    #expect(SystemSettingsPane.speechRecognition.url.absoluteString ==
+        "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_SpeechRecognition")
+}

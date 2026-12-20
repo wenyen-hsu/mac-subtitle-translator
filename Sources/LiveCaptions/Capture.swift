@@ -1,15 +1,28 @@
 import Foundation
 import CoreAudio
 import AudioToolbox
+import AVFoundation
 import CaptureCore
 
 struct CaptureError: LocalizedError {
     let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+    let settingsPane: SystemSettingsPane?
+
+    init(_ message: String, settings settingsPane: SystemSettingsPane? = nil) {
+        errorDescription = message
+        self.settingsPane = settingsPane
+    }
 }
 
 private func check(_ status: OSStatus, _ operation: String) throws {
-    if status != noErr { throw CaptureError("\(operation) 失敗（\(status)）") }
+    guard status != noErr else { return }
+    if status == kAudioHardwareIllegalOperationError {
+        throw CaptureError(
+            "\(operation) 失敗（\(status)），請允許系統音訊錄製；已開啟對應設定",
+            settings: .systemAudioCapture
+        )
+    }
+    throw CaptureError("\(operation) 失敗（\(status)）")
 }
 
 private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
@@ -73,7 +86,34 @@ final class Capture {
     private var writer: Writer?
     private let queue = DispatchQueue(label: "local.LiveCaptions.io")
 
-    func start(_ browser: Browser, url: URL) throws {
+    typealias Receiver = @Sendable (UnsafePointer<AudioBufferList>) -> Void
+
+    func stream(_ browser: Browser) throws -> AsyncStream<AVAudioPCMBuffer> {
+        let (stream, continuation) = AsyncStream<AVAudioPCMBuffer>.makeStream(bufferingPolicy: .bufferingNewest(100))
+        try startTap(browser) { format in
+            let stride = format.mBytesPerFrame
+            guard let pcm = AVAudioFormat(streamDescription: &format) else { throw CaptureError("無法讀取 PCM 格式") }
+            return { input in
+                guard input.pointee.mNumberBuffers > 0,
+                      let count = frameCount(bytes: input.pointee.mBuffers.mDataByteSize, bytesPerFrame: stride),
+                      let buffer = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: count) else { return }
+                buffer.frameLength = count
+                let source = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+                let dest = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+                guard source.count == dest.count else { return }
+                // The tap owns its buffers only for the duration of this callback.
+                for i in source.indices {
+                    guard let from = source[i].mData, let to = dest[i].mData,
+                          source[i].mDataByteSize == dest[i].mDataByteSize else { return }
+                    to.copyMemory(from: from, byteCount: Int(source[i].mDataByteSize))
+                }
+                continuation.yield(buffer)
+            }
+        }
+        return stream
+    }
+
+    private func startTap(_ browser: Browser, prepare: (inout AudioStreamBasicDescription) throws -> Receiver) throws {
         guard tap == 0 else { throw CaptureError("正在錄音") }
         let ids = try playingProcesses().filter { browser.accepts($0.value, playing: true) }.map { $0.key }
         guard !ids.isEmpty else { throw CaptureError("請先在 \(browser.rawValue) 播放有聲影片") }
@@ -97,6 +137,19 @@ final class Capture {
             var format = try property(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription())
             guard format.mFormatID == kAudioFormatLinearPCM, format.mBytesPerFrame > 0,
                   format.mSampleRate > 0 else { throw CaptureError("不支援此音訊格式") }
+            let receive = try prepare(&format)
+            try check(AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue) { _, input, _, _, _ in
+                receive(input)
+            }, "註冊音訊回呼")
+            try check(AudioDeviceStart(device, proc), "開始錄音")
+        } catch {
+            try? stop()
+            throw error
+        }
+    }
+
+    func start(_ browser: Browser, url: URL) throws {
+        try startTap(browser) { format in
             var disk = format
             disk.mFormatFlags &= ~kAudioFormatFlagIsNonInterleaved
             if format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 {
@@ -107,17 +160,11 @@ final class Capture {
             try check(ExtAudioFileCreateWithURL(url as CFURL, kAudioFileCAFType, &disk, nil, 0, &output), "建立錄音檔")
             guard let output else { throw CaptureError("無法開啟錄音檔") }
             let sink = Writer(file: output, stride: format.mBytesPerFrame)
-            writer = sink
+            self.writer = sink
             try check(ExtAudioFileSetProperty(output, kExtAudioFileProperty_ClientDataFormat,
                                               UInt32(MemoryLayout.size(ofValue: format)), &format), "設定錄音格式")
             try check(ExtAudioFileWriteAsync(output, 0, nil), "準備寫檔")
-            try check(AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue) { _, input, _, _, _ in
-                sink.append(input)
-            }, "註冊音訊回呼")
-            try check(AudioDeviceStart(device, proc), "開始錄音")
-        } catch {
-            try? stop()
-            throw error
+            return { input in sink.append(input) }
         }
     }
 

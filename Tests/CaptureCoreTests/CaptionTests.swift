@@ -1,0 +1,97 @@
+import Testing
+import Foundation
+
+@Test func enginePersistsAndFallsBackToApple() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    #expect(CaptionEngine.selected(in: defaults) == .apple)
+    CaptionEngine.downloaded.save(in: defaults)
+    #expect(CaptionEngine.selected(in: defaults) == .downloaded)
+    CaptionEngine.apple.save(in: defaults)
+    #expect(CaptionEngine.selected(in: defaults) == .apple)
+}
+import CaptureCore
+
+@Test @MainActor func translationDoesNotRewindTranscript() {
+    let caption = LiveCaption()
+    caption.recognize("This is")
+    #expect(caption.original == "This is")
+    #expect(caption.translation.isEmpty)
+    caption.recognize("This is a test")
+    #expect(caption.accept("這是", for: "This is"))
+    #expect(caption.original == "This is a test")
+    caption.recognize("This is a test.")
+    #expect(caption.translation == "這是")
+}
+
+@Test @MainActor func correctionRejectsStaleTranslation() {
+    let caption = LiveCaption()
+    caption.recognize("We can go")
+    #expect(caption.accept("我們可以去", for: "We can go"))
+    caption.recognize("We cannot go")
+    #expect(caption.translation.isEmpty)
+    #expect(!caption.accept("我們可以去", for: "We can go"))
+    #expect(caption.translation.isEmpty)
+}
+
+@Test func defaultsToBilingualEnglishToTaiwan() {
+    let options = CaptionOptions()
+    #expect(options.source.rawValue == "en-US")
+    #expect(options.translationTarget == "zh-Hant")
+    #expect(options.lines("hello", "你好") == ["hello", "你好"])
+}
+
+@Test func sameLanguageUsesTranscript() {
+    var options = CaptionOptions()
+    options.target = .english
+    options.mode = .translated
+    #expect(options.translationTarget == nil)
+    #expect(options.lines("hello", "") == ["hello", ""])
+}
+
+@Test func originalNeedsNoTranslator() {
+    var options = CaptionOptions()
+    options.mode = .original
+    #expect(options.translationTarget == nil)
+    #expect(options.lines("hello", "你好") == ["hello", ""])
+}
+
+@Test func translatedOnlyKeepsStatusVisible() {
+    var options = CaptionOptions()
+    options.target = .japanese
+    options.mode = .translated
+    #expect(options.translationTarget == "ja")
+    #expect(options.lines("hello", "こんにちは") == ["", "こんにちは"])
+    #expect(options.lines("正在聆聽…", "") == ["正在聆聽…", ""])
+}
+
+@Test func expandedTranslationLanguages() {
+    #expect(CaptionLanguage.allCases.count == 20)
+    #expect(CaptionLanguage.chineseSimplified.translationID == "zh-Hans")
+    #expect(CaptionLanguage.portuguese.translationID == "pt-BR")
+    #expect(CaptionLanguage.ukrainian.translationID == "uk")
+}
+
+@Test func sourceLanguagesFollowEngineSupport() {
+    let apple = CaptionLanguage.sources(for: .apple)
+    #expect(apple.contains(.hindi))
+    #expect(apple.contains(.chineseSimplified))
+    #expect(!apple.contains(.arabic))
+    #expect(!apple.contains(.dutch))
+
+    let downloaded = CaptionLanguage.sources(for: .downloaded)
+    #expect(downloaded.contains(.arabic))
+    #expect(downloaded.contains(.dutch))
+    #expect(downloaded.contains(.vietnamese))
+    #expect(!downloaded.contains(.hindi))
+    #expect(!downloaded.contains(.russian))
+}
+
+@Test func unsupportedSourceFallsBackWhenEngineChanges() {
+    var options = CaptionOptions()
+    options.source = .hindi
+    #expect(options.source.supportsSource(in: .apple))
+    options.normalizeSource(for: .downloaded)
+    #expect(options.source == .english)
+}
