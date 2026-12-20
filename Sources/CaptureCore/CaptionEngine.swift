@@ -5,7 +5,7 @@ public enum CaptionEngine: String, CaseIterable {
 
     public var title: String {
         switch self {
-        case .apple: "Apple 內建"
+        case .apple: tr("Apple 內建", "Apple Built-in")
         case .downloaded: "Cohere Nano + Hy-MT3"
         }
     }

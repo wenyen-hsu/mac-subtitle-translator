@@ -12,6 +12,7 @@ LiveCaptions is a macOS live-captioning and translation app. It captures audio p
   - **Apple built-in**: SpeechTranscriber + Apple Translation
   - **Offline on-device**: Cohere Transcribe 2.0 Nano + Hy-MT3-1.8B
 - 20 target caption languages; source languages are filtered automatically for the selected engine
+- Chinese/English UI language toggle, following the system language by default
 - One-click navigation to the correct macOS System Settings page:
   - Translation language downloads
   - Screen & System Audio Recording permission

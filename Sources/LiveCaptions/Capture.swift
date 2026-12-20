@@ -18,11 +18,11 @@ private func check(_ status: OSStatus, _ operation: String) throws {
     guard status != noErr else { return }
     if status == kAudioHardwareIllegalOperationError {
         throw CaptureError(
-            "\(operation) 失敗（\(status)），請允許系統音訊錄製；已開啟對應設定",
+            tr("\(operation) 失敗（\(status)），請允許系統音訊錄製；已開啟對應設定", "\(operation) failed (\(status)); allow system audio recording — the settings page has been opened"),
             settings: .systemAudioCapture
         )
     }
-    throw CaptureError("\(operation) 失敗（\(status)）")
+    throw CaptureError(tr("\(operation) 失敗（\(status)）", "\(operation) failed (\(status))"))
 }
 
 private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
@@ -36,7 +36,7 @@ private func property<T>(_ object: AudioObjectID, _ selector: AudioObjectPropert
     var value = initial
     var size = UInt32(MemoryLayout<T>.size)
     try withUnsafeMutablePointer(to: &value) {
-        try check(AudioObjectGetPropertyData(object, &key, 0, nil, &size, $0), "讀取音訊屬性")
+        try check(AudioObjectGetPropertyData(object, &key, 0, nil, &size, $0), tr("讀取音訊屬性", "Read audio property"))
     }
     return value
 }
@@ -45,10 +45,10 @@ func playingProcesses() throws -> [AudioObjectID: String] {
     let system = AudioObjectID(kAudioObjectSystemObject)
     var key = address(kAudioHardwarePropertyProcessObjectList)
     var size: UInt32 = 0
-    try check(AudioObjectGetPropertyDataSize(system, &key, 0, nil, &size), "取得音訊程序數")
+    try check(AudioObjectGetPropertyDataSize(system, &key, 0, nil, &size), tr("取得音訊程序數", "Get audio process count"))
     guard size > 0 else { return [:] }
     var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-    try check(AudioObjectGetPropertyData(system, &key, 0, nil, &size, &ids), "取得音訊程序")
+    try check(AudioObjectGetPropertyData(system, &key, 0, nil, &size, &ids), tr("取得音訊程序", "Get audio processes"))
     var playing: [AudioObjectID: String] = [:]
     for id in ids {
         guard let active = try? property(id, kAudioProcessPropertyIsRunningOutput, UInt32(0)),
@@ -92,7 +92,7 @@ final class Capture {
         let (stream, continuation) = AsyncStream<AVAudioPCMBuffer>.makeStream(bufferingPolicy: .bufferingNewest(100))
         try startTap(browser) { format in
             let stride = format.mBytesPerFrame
-            guard let pcm = AVAudioFormat(streamDescription: &format) else { throw CaptureError("無法讀取 PCM 格式") }
+            guard let pcm = AVAudioFormat(streamDescription: &format) else { throw CaptureError(tr("無法讀取 PCM 格式", "Cannot read PCM format")) }
             return { input in
                 guard input.pointee.mNumberBuffers > 0,
                       let count = frameCount(bytes: input.pointee.mBuffers.mDataByteSize, bytesPerFrame: stride),
@@ -114,15 +114,15 @@ final class Capture {
     }
 
     private func startTap(_ browser: Browser, prepare: (inout AudioStreamBasicDescription) throws -> Receiver) throws {
-        guard tap == 0 else { throw CaptureError("正在錄音") }
+        guard tap == 0 else { throw CaptureError(tr("正在錄音", "Capture is already active")) }
         let ids = try playingProcesses().filter { browser.accepts($0.value, playing: true) }.map { $0.key }
-        guard !ids.isEmpty else { throw CaptureError("請先在 \(browser.rawValue) 播放有聲影片") }
+        guard !ids.isEmpty else { throw CaptureError(tr("請先在 \(browser.rawValue) 播放有聲影片", "Play a video with sound in \(browser.rawValue) first")) }
         let description = CATapDescription(stereoMixdownOfProcesses: ids)
         description.isPrivate = true
         description.muteBehavior = .unmuted
         description.name = "LiveCaptions"
         do {
-            try check(AudioHardwareCreateProcessTap(description, &tap), "建立音訊擷取")
+            try check(AudioHardwareCreateProcessTap(description, &tap), tr("建立音訊擷取", "Create audio tap"))
             let config: [String: Any] = [
                 kAudioAggregateDeviceNameKey: "LiveCaptions",
                 kAudioAggregateDeviceUIDKey: UUID().uuidString,
@@ -133,15 +133,15 @@ final class Capture {
                     kAudioSubTapDriftCompensationKey: true
                 ]]
             ]
-            try check(AudioHardwareCreateAggregateDevice(config as CFDictionary, &device), "建立音訊裝置")
+            try check(AudioHardwareCreateAggregateDevice(config as CFDictionary, &device), tr("建立音訊裝置", "Create audio device"))
             var format = try property(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription())
             guard format.mFormatID == kAudioFormatLinearPCM, format.mBytesPerFrame > 0,
-                  format.mSampleRate > 0 else { throw CaptureError("不支援此音訊格式") }
+                  format.mSampleRate > 0 else { throw CaptureError(tr("不支援此音訊格式", "Unsupported audio format")) }
             let receive = try prepare(&format)
             try check(AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue) { _, input, _, _, _ in
                 receive(input)
-            }, "註冊音訊回呼")
-            try check(AudioDeviceStart(device, proc), "開始錄音")
+            }, tr("註冊音訊回呼", "Register audio callback"))
+            try check(AudioDeviceStart(device, proc), tr("開始錄音", "Start capture"))
         } catch {
             try? stop()
             throw error
@@ -157,13 +157,13 @@ final class Capture {
                 disk.mBytesPerPacket *= disk.mChannelsPerFrame
             }
             var output: ExtAudioFileRef?
-            try check(ExtAudioFileCreateWithURL(url as CFURL, kAudioFileCAFType, &disk, nil, 0, &output), "建立錄音檔")
-            guard let output else { throw CaptureError("無法開啟錄音檔") }
+            try check(ExtAudioFileCreateWithURL(url as CFURL, kAudioFileCAFType, &disk, nil, 0, &output), tr("建立錄音檔", "Create recording file"))
+            guard let output else { throw CaptureError(tr("無法開啟錄音檔", "Cannot open recording file")) }
             let sink = Writer(file: output, stride: format.mBytesPerFrame)
             self.writer = sink
             try check(ExtAudioFileSetProperty(output, kExtAudioFileProperty_ClientDataFormat,
-                                              UInt32(MemoryLayout.size(ofValue: format)), &format), "設定錄音格式")
-            try check(ExtAudioFileWriteAsync(output, 0, nil), "準備寫檔")
+                                              UInt32(MemoryLayout.size(ofValue: format)), &format), tr("設定錄音格式", "Set recording format"))
+            try check(ExtAudioFileWriteAsync(output, 0, nil), tr("準備寫檔", "Prepare file writing"))
             return { input in sink.append(input) }
         }
     }
@@ -171,22 +171,22 @@ final class Capture {
     func stop() throws {
         var results: [(OSStatus, String)] = []
         if let proc {
-            results.append((AudioDeviceStop(device, proc), "停止錄音"))
-            results.append((AudioDeviceDestroyIOProcID(device, proc), "移除回呼"))
+            results.append((AudioDeviceStop(device, proc), tr("停止錄音", "Stop capture")))
+            results.append((AudioDeviceDestroyIOProcID(device, proc), tr("移除回呼", "Remove audio callback")))
             self.proc = nil
         }
         queue.sync {}
         if let writer {
-            results.append((writer.status, "寫入錄音"))
-            results.append((ExtAudioFileDispose(writer.file), "儲存錄音"))
+            results.append((writer.status, tr("寫入錄音", "Write recording")))
+            results.append((ExtAudioFileDispose(writer.file), tr("儲存錄音", "Save recording")))
             self.writer = nil
         }
         if device != 0 {
-            results.append((AudioHardwareDestroyAggregateDevice(device), "移除裝置"))
+            results.append((AudioHardwareDestroyAggregateDevice(device), tr("移除裝置", "Remove audio device")))
             device = 0
         }
         if tap != 0 {
-            results.append((AudioHardwareDestroyProcessTap(tap), "結束擷取"))
+            results.append((AudioHardwareDestroyProcessTap(tap), tr("結束擷取", "Destroy audio tap")))
             tap = 0
         }
         for (status, operation) in results { try check(status, operation) }

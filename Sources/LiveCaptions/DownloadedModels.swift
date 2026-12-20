@@ -13,7 +13,7 @@ struct DownloadedModels {
 
     static func install() async throws {
         guard let setup = Bundle.main.url(forResource: "setup", withExtension: "sh") else {
-            throw CaptureError("找不到安裝程式，請重新建置 App")
+            throw CaptureError(tr("找不到安裝程式，請重新建置 App", "Installer not found; rebuild the app"))
         }
         let process = Process()
         process.executableURL = URL(filePath: "/bin/bash")
@@ -23,20 +23,20 @@ struct DownloadedModels {
             do { try process.run() } catch { continuation.resume(throwing: error) }
         }
         guard status == 0, installed else {
-            throw CaptureError("安裝失敗，請檢查網路、uv 和可用空間後重試")
+            throw CaptureError(tr("安裝失敗，請檢查網路、uv 和可用空間後重試", "Install failed; check the network, uv, and free disk space, then try again"))
         }
     }
 
     static func run(_ audio: AsyncStream<AVAudioPCMBuffer>, options: CaptionOptions,
                     render: @escaping CaptionPipeline.Render) async throws {
         guard installed, let script = Bundle.main.url(forResource: "worker", withExtension: "py") else {
-            throw CaptureError("請在控制視窗下載模型")
+            throw CaptureError(tr("請在控制視窗下載模型", "Download the models in the control window first"))
         }
         let process = Process()
         let input = Pipe()
         let output = Pipe()
         guard options.source.offlineSpeechCode != nil else {
-            throw CaptureError("Cohere 模型不支援此原文語言")
+            throw CaptureError(tr("Cohere 模型不支援此原文語言", "The Cohere model does not support this source language"))
         }
         let source = options.source.rawValue
         let translatedOnly = options.mode == .translated && options.translationTarget != nil
@@ -57,7 +57,7 @@ struct DownloadedModels {
                 group.addTask {
                     defer { try? writer.close() }
                     guard let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1) else {
-                        throw CaptureError("無法建立 16 kHz 音訊格式")
+                        throw CaptureError(tr("無法建立 16 kHz 音訊格式", "Cannot create 16 kHz audio format"))
                     }
                     var converter = PCMConverter(format: format)
                     for await buffer in audio {
@@ -75,7 +75,7 @@ struct DownloadedModels {
                         await render(lines[0], lines[1])
                     }
                     process.waitUntilExit()
-                    if process.terminationStatus != 0 { throw CaptureError("模型執行失敗，請重新下載或切回 Apple") }
+                    if process.terminationStatus != 0 { throw CaptureError(tr("模型執行失敗，請重新下載或切回 Apple", "Model execution failed; reinstall the models or switch back to Apple")) }
                 }
                 defer { group.cancelAll() }
                 do {

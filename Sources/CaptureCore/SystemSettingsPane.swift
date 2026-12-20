@@ -18,9 +18,9 @@ public enum SystemSettingsPane: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .translationLanguages: "翻譯語言下載"
-        case .systemAudioCapture: "系統音訊錄製權限"
-        case .speechRecognition: "語音辨識權限"
+        case .translationLanguages: tr("翻譯語言下載", "Translation Languages")
+        case .systemAudioCapture: tr("系統音訊錄製權限", "System Audio Recording")
+        case .speechRecognition: tr("語音辨識權限", "Speech Recognition")
         }
     }
 }

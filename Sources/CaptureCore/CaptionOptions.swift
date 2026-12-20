@@ -103,9 +103,17 @@ public enum CaptionLanguage: String, CaseIterable {
 }
 
 public enum CaptionMode: String, CaseIterable {
-    case both = "雙語"
-    case original = "只顯示原文"
-    case translated = "只顯示譯文"
+    case both
+    case original
+    case translated
+
+    public var title: String {
+        switch self {
+        case .both: tr("雙語", "Bilingual")
+        case .original: tr("只顯示原文", "Original only")
+        case .translated: tr("只顯示譯文", "Translation only")
+        }
+    }
 }
 
 public struct CaptionOptions {

@@ -14,73 +14,81 @@ struct Controls: View {
                 Image(systemName: "captions.bubble.fill")
                     .font(.system(size: 34)).foregroundStyle(.teal)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("即時字幕").font(.title2.bold())
+                    Text(tr("即時字幕", "Live Captions")).font(.title2.bold())
                     Text(recorder.message).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer()
+                Picker(tr("介面語言", "Language"), selection: $app.uiLanguage) {
+                    ForEach(UILanguage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().fixedSize()
                 if active { Image(systemName: "waveform").foregroundStyle(.green) }
             }
-            Picker("模型", selection: $app.engine) {
+            Picker(tr("模型", "Engine"), selection: $app.engine) {
                 ForEach(CaptionEngine.allCases, id: \.self) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented).disabled(locked)
             if app.engine == .downloaded {
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Cohere Transcribe 2.0 Nano · Hy-MT3-1.8B").font(.callout.bold())
-                        Text(app.installed ? "已安裝 · 本機離線執行" : "首次下載約 1.6 GB").foregroundStyle(.secondary)
+                        Text(app.installed
+                             ? tr("已安裝 · 本機離線執行", "Installed · runs offline on-device")
+                             : tr("首次下載約 1.6 GB", "First download ≈ 1.6 GB")).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if app.downloading {
                         ProgressView().controlSize(.small)
                     } else {
-                        Button(app.installed ? "重新安裝" : "下載模型") { app.installModels() }.disabled(locked)
+                        Button(app.installed ? tr("重新安裝", "Reinstall") : tr("下載模型", "Download Models")) { app.installModels() }.disabled(locked)
                     }
                 }
             }
             Divider()
             Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 14) {
                 GridRow {
-                    Label("瀏覽器", systemImage: "globe")
-                    Picker("瀏覽器", selection: $recorder.browser) {
+                    Label(tr("瀏覽器", "Browser"), systemImage: "globe")
+                    Picker(tr("瀏覽器", "Browser"), selection: $recorder.browser) {
                         ForEach(Browser.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.labelsHidden()
                 }
                 GridRow {
-                    Label("原文", systemImage: "waveform")
-                    languages("原文", $app.options.source, choices: CaptionLanguage.sources(for: app.engine))
+                    Label(tr("原文", "Source"), systemImage: "waveform")
+                    languages(tr("原文", "Source"), $app.options.source, choices: CaptionLanguage.sources(for: app.engine))
                 }
                 GridRow {
-                    Label("字幕", systemImage: "character.bubble")
-                    languages("字幕", $app.options.target, choices: CaptionLanguage.allCases).disabled(app.options.mode == .original)
+                    Label(tr("字幕", "Captions"), systemImage: "character.bubble")
+                    languages(tr("字幕", "Captions"), $app.options.target, choices: CaptionLanguage.allCases).disabled(app.options.mode == .original)
                 }
                 GridRow {
-                    Label("顯示", systemImage: "rectangle.on.rectangle")
-                    Picker("顯示", selection: $app.options.mode) {
-                        ForEach(CaptionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    Label(tr("顯示", "Display"), systemImage: "rectangle.on.rectangle")
+                    Picker(tr("顯示", "Display"), selection: $app.options.mode) {
+                        ForEach(CaptionMode.allCases, id: \.self) { Text($0.title).tag($0) }
                     }.labelsHidden()
                 }
             }.disabled(locked)
-            Text("原文會依所選模型顯示可辨識語言；字幕可選所有翻譯語言。")
+            Text(tr("原文會依所選模型顯示可辨識語言；字幕可選所有翻譯語言。",
+                    "Source languages are limited to what the selected engine can recognize; captions can use any translation language."))
                 .font(.caption).foregroundStyle(.secondary)
-            Toggle("滑鼠穿透字幕", isOn: Binding(get: { app.passThrough }, set: { _ in app.togglePassThrough() }))
+            Toggle(tr("滑鼠穿透字幕", "Click-through captions"), isOn: Binding(get: { app.passThrough }, set: { _ in app.togglePassThrough() }))
                 .toggleStyle(.switch).controlSize(.small)
             Divider()
             VStack(alignment: .leading, spacing: 9) {
-                Label("系統設定", systemImage: "gearshape").font(.headline)
-                Text("需要語言包或權限時會自動跳轉；也可以直接開啟對應頁面。")
+                Label(tr("系統設定", "System Settings"), systemImage: "gearshape").font(.headline)
+                Text(tr("需要語言包或權限時會自動跳轉；也可以直接開啟對應頁面。",
+                        "Opens automatically when language packs or permissions are missing; you can also open each page directly."))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 9) {
-                    Button("翻譯語言下載") { app.openSystemSettings(.translationLanguages) }
-                    Button("音訊錄製權限") { app.openSystemSettings(.systemAudioCapture) }
-                    Button("語音辨識權限") { app.openSystemSettings(.speechRecognition) }
+                    Button(tr("翻譯語言下載", "Translation Languages")) { app.openSystemSettings(.translationLanguages) }
+                    Button(tr("音訊錄製權限", "Audio Recording")) { app.openSystemSettings(.systemAudioCapture) }
+                    Button(tr("語音辨識權限", "Speech Recognition")) { app.openSystemSettings(.speechRecognition) }
                 }.controlSize(.small)
             }
             Divider()
             HStack {
-                Button("檢查語言資源") { app.checkResources() }.disabled(locked)
+                Button(tr("檢查語言資源", "Check Language Resources")) { app.checkResources() }.disabled(locked)
                 Spacer()
                 Button { app.toggleCaptions() } label: {
-                    Label(active ? "停止即時字幕" : "開始即時字幕", systemImage: active ? "stop.fill" : "play.fill")
+                    Label(active ? tr("停止即時字幕", "Stop Live Captions") : tr("開始即時字幕", "Start Live Captions"),
+                          systemImage: active ? "stop.fill" : "play.fill")
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .disabled(recorder.recording || app.downloading || (app.engine == .downloaded && !app.installed && !active))

@@ -7,7 +7,7 @@ import CaptureCore
 
 final class Recorder: NSObject, ObservableObject {
     @Published var browser = Browser.chrome
-    @Published var message = "請先播放有聲影片"
+    @Published var message = tr("請先播放有聲影片", "Play a video with sound first")
     @Published var recording = false
     var saved: URL?
     private let capture = Capture()
@@ -17,7 +17,7 @@ final class Recorder: NSObject, ObservableObject {
     func inspectPlayback() {
         do {
             let names = try playingProcesses().values.sorted()
-            message = names.isEmpty ? "目前沒有發聲程序" : names.joined(separator: "、")
+            message = names.isEmpty ? tr("目前沒有發聲程序", "No audible processes") : names.joined(separator: "、")
         } catch {
             message = error.localizedDescription
             SystemSettings.openIfNeeded(error)
@@ -36,7 +36,7 @@ final class Recorder: NSObject, ObservableObject {
             current = url
             saved = nil
             recording = true
-            message = "正在錄製 \(browser.rawValue)"
+            message = tr("正在錄製 \(browser.rawValue)", "Recording \(browser.rawValue)")
         } catch {
             message = error.localizedDescription
             SystemSettings.openIfNeeded(error)
@@ -45,7 +45,7 @@ final class Recorder: NSObject, ObservableObject {
 
     private func hasSignal(_ file: AVAudioFile) throws -> Bool {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192),
-              let data = buffer.floatChannelData else { throw CaptureError("無法分析錄音") }
+              let data = buffer.floatChannelData else { throw CaptureError(tr("無法分析錄音", "Cannot analyze the recording")) }
         while file.framePosition < file.length {
             try file.read(into: buffer)
             guard buffer.frameLength > 0 else { break }
@@ -64,14 +64,14 @@ final class Recorder: NSObject, ObservableObject {
         do {
             try capture.stop()
             let file = try AVAudioFile(forReading: url)
-            guard file.length > 0 else { throw CaptureError("未收到音訊，請確認播放狀態與系統音訊錄製權限") }
+            guard file.length > 0 else { throw CaptureError(tr("未收到音訊，請確認播放狀態與系統音訊錄製權限", "No audio received — check playback and the system audio recording permission")) }
             saved = url
             guard try hasSignal(file) else {
-                message = "錄音接近靜音，請確認音量、錄音權限或影片是否受 DRM 保護"
+                message = tr("錄音接近靜音，請確認音量、錄音權限或影片是否受 DRM 保護", "Recording is nearly silent — check the volume, recording permission, or whether the video is DRM-protected")
                 return
             }
             let rate = file.processingFormat.sampleRate
-            message = String(format: "%.2f 秒 · %.0f Hz · %lld frames", Double(file.length) / rate, rate, file.length)
+            message = String(format: tr("%.2f 秒 · %.0f Hz · %lld frames", "%.2f s · %.0f Hz · %lld frames"), Double(file.length) / rate, rate, file.length)
         } catch {
             message = error.localizedDescription
             SystemSettings.openIfNeeded(error)
@@ -82,7 +82,7 @@ final class Recorder: NSObject, ObservableObject {
         guard let saved else { return }
         do {
             player = try AVAudioPlayer(contentsOf: saved)
-            if player?.play() != true { throw CaptureError("無法回放") }
+            if player?.play() != true { throw CaptureError(tr("無法回放", "Cannot play back the recording")) }
         } catch {
             message = error.localizedDescription
             SystemSettings.openIfNeeded(error)
@@ -120,6 +120,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
             options.normalizeSource(for: engine)
         }
     }
+    @Published var uiLanguage = UILanguage.current {
+        didSet {
+            UILanguage.current = uiLanguage
+            rebuildMainMenu()
+        }
+    }
     @Published var downloading = false
     @Published var installed = DownloadedModels.installed
     private var controls: NSWindow?
@@ -139,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
     }
 
     func openSystemSettings(_ pane: SystemSettingsPane) {
-        recorder.message = SystemSettings.open(pane) ? "已開啟\(pane.title)" : "無法開啟系統設定"
+        recorder.message = SystemSettings.open(pane) ? tr("已開啟\(pane.title)", "Opened \(pane.title)") : tr("無法開啟系統設定", "Cannot open System Settings")
     }
 
     @objc private func openSettingsPane(_ sender: NSMenuItem) {
@@ -150,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
     func installModels() {
         guard !downloading, subtitles == nil, !recorder.recording else { return }
         downloading = true
-        recorder.message = "正在下載並驗證模型…"
+        recorder.message = tr("正在下載並驗證模型…", "Downloading and verifying models…")
         Task {
             defer {
                 installed = DownloadedModels.installed
@@ -158,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
             }
             do {
                 try await DownloadedModels.install()
-                recorder.message = "模型已安裝，可以離線使用"
+                recorder.message = tr("模型已安裝，可以離線使用", "Models installed — ready for offline use")
             } catch { report(error) }
         }
     }
@@ -195,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         let selection = options
         if useModels && !DownloadedModels.installed {
             installed = false
-            recorder.message = "請先下載模型"
+            recorder.message = tr("請先下載模型", "Download the models first")
             showControls()
             return
         }
@@ -207,8 +213,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         do {
             let stream = try captionTap.stream(recorder.browser)
             panel.ignoresMouseEvents = passThrough
-            recorder.message = "即時字幕 · " + recorder.browser.rawValue
-            display(useModels ? "載入本機模型…" : "準備 Apple 語音辨識…", "")
+            recorder.message = tr("即時字幕 · ", "Live Captions · ") + recorder.browser.rawValue
+            display(useModels ? tr("載入本機模型…", "Loading on-device models…") : tr("準備 Apple 語音辨識…", "Preparing Apple speech recognition…"), "")
             subtitles = Task { [weak self] in
                 do {
                     let render: CaptionPipeline.Render = { [weak self] original, translated in
@@ -244,7 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         subtitles = nil
         hideTimer?.cancel()
         panel.orderOut(nil)
-        recorder.message = "字幕已停止"
+        recorder.message = tr("字幕已停止", "Captions stopped")
         do { try captionTap.stop() } catch { report(error) }
         if let button = item?.button { updateIcon(button) }
     }
@@ -252,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
     @objc func checkResources() {
         if engine == .downloaded {
             installed = DownloadedModels.installed
-            recorder.message = installed ? "本機模型已安裝" : "請先下載模型"
+            recorder.message = installed ? tr("本機模型已安裝", "On-device models installed") : tr("請先下載模型", "Download the models first")
             showControls()
             return
         }
@@ -260,20 +266,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         let choice = options
         Task { [weak self] in
             guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: choice.source.rawValue)) else {
-                self?.recorder.message = "不支援此原文語言"
+                self?.recorder.message = tr("不支援此原文語言", "Unsupported source language")
                 return
             }
             let ready = await SpeechTranscriber.installedLocales.contains(locale)
-            var status = ready ? "語音已安裝" : "開始時下載語音資源"
+            var status = ready ? tr("語音已安裝", "Speech installed") : tr("開始時下載語音資源", "Speech assets will download on start")
             var settingsPane: SystemSettingsPane?
             if let target = choice.translationTarget {
                 let pair = await LanguageAvailability().status(from: Locale.Language(identifier: choice.source.rawValue), to: Locale.Language(identifier: target))
                 switch pair {
-                case .installed: status += " · 翻譯已安裝"
+                case .installed: status += tr(" · 翻譯已安裝", " · Translation installed")
                 case .supported:
-                    status += " · 已開啟翻譯語言下載"
+                    status += tr(" · 已開啟翻譯語言下載", " · Opened translation downloads")
                     settingsPane = .translationLanguages
-                default: status += " · 不支援這組翻譯語言"
+                default: status += tr(" · 不支援這組翻譯語言", " · Unsupported translation pair")
                 }
             }
             guard let self, self.engine == .apple, self.subtitles == nil, !self.recorder.recording else { return }
@@ -286,7 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
     @objc func togglePassThrough() {
         passThrough.toggle()
         panel.ignoresMouseEvents = passThrough
-        if !passThrough && subtitles != nil { display("拖曳這裡移動字幕", "") }
+        if !passThrough && subtitles != nil { display(tr("拖曳這裡移動字幕", "Drag here to move captions"), "") }
     }
 
     private func choices(_ title: String, _ values: [String], _ selected: String, _ action: Selector) -> NSMenuItem {
@@ -309,20 +315,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         if let language = CaptionLanguage.allCases.first(where: { $0.title == sender.title }) { options.target = language }
     }
     @objc private func chooseMode(_ sender: NSMenuItem) {
-        if let mode = CaptionMode(rawValue: sender.title) { options.mode = mode }
+        if let mode = CaptionMode.allCases.first(where: { $0.title == sender.title }) { options.mode = mode }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        let mainMenu = NSMenu()
-        let appMenu = NSMenu(title: "LiveCaptions")
-        let menuRoot = mainMenu.addItem(withTitle: "LiveCaptions", action: nil, keyEquivalent: "")
-        menuRoot.submenu = appMenu
-        appMenu.addItem(actionItem("開啟控制視窗", #selector(showControls)))
-        appMenu.addItem(withTitle: "關閉視窗", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "結束 LiveCaptions", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        NSApp.mainMenu = mainMenu
+        rebuildMainMenu()
         StatusItemPlacement.seedDefaults()
 
         let item = NSStatusBar.system.statusItem(withLength: 0)
@@ -341,6 +339,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         item.menu = menu
         self.item = item
         showControls()
+    }
+
+    private func rebuildMainMenu() {
+        let mainMenu = NSMenu()
+        let appMenu = NSMenu(title: "LiveCaptions")
+        let menuRoot = mainMenu.addItem(withTitle: "LiveCaptions", action: nil, keyEquivalent: "")
+        menuRoot.submenu = appMenu
+        appMenu.addItem(actionItem(tr("開啟控制視窗", "Open Control Window"), #selector(showControls)))
+        appMenu.addItem(withTitle: tr("關閉視窗", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: tr("結束 LiveCaptions", "Quit LiveCaptions"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func chooseLanguage(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let language = UILanguage(rawValue: raw) else { return }
+        uiLanguage = language
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -374,20 +389,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         menu.addItem(headline)
 
         menu.addItem(.separator())
-        menu.addItem(actionItem("開啟控制視窗", #selector(showControls)))
-        menu.addItem(choices("模型", CaptionEngine.allCases.map { $0.title }, engine.title, #selector(chooseEngine(_:))))
+        menu.addItem(actionItem(tr("開啟控制視窗", "Open Control Window"), #selector(showControls)))
+        menu.addItem(choices(tr("模型", "Engine"), CaptionEngine.allCases.map { $0.title }, engine.title, #selector(chooseEngine(_:))))
         if !recorder.recording && !downloading {
-            menu.addItem(actionItem(subtitles == nil ? "開始即時字幕" : "停止即時字幕", #selector(toggleCaptions)))
+            menu.addItem(actionItem(tr(subtitles == nil ? "開始即時字幕" : "停止即時字幕", subtitles == nil ? "Start Live Captions" : "Stop Live Captions"), #selector(toggleCaptions)))
         }
         let sourceLanguages = CaptionLanguage.sources(for: engine).map { $0.title }
         let targetLanguages = CaptionLanguage.allCases.map { $0.title }
-        menu.addItem(choices("原文", sourceLanguages, options.source.title, #selector(chooseSource(_:))))
-        menu.addItem(choices("字幕", targetLanguages, options.target.title, #selector(chooseTarget(_:))))
-        menu.addItem(choices("顯示", CaptionMode.allCases.map { $0.rawValue }, options.mode.rawValue, #selector(chooseMode(_:))))
+        menu.addItem(choices(tr("原文", "Source"), sourceLanguages, options.source.title, #selector(chooseSource(_:))))
+        menu.addItem(choices(tr("字幕", "Captions"), targetLanguages, options.target.title, #selector(chooseTarget(_:))))
+        menu.addItem(choices(tr("顯示", "Display"), CaptionMode.allCases.map { $0.title }, options.mode.title, #selector(chooseMode(_:))))
         if subtitles == nil && !recorder.recording && !downloading {
-            menu.addItem(actionItem("檢查語言資源", #selector(checkResources)))
+            menu.addItem(actionItem(tr("檢查語言資源", "Check Language Resources"), #selector(checkResources)))
         }
-        let settings = NSMenuItem(title: "開啟系統設定", action: nil, keyEquivalent: "")
+        let settings = NSMenuItem(title: tr("開啟系統設定", "Open System Settings"), action: nil, keyEquivalent: "")
         let settingsMenu = NSMenu()
         for pane in SystemSettingsPane.allCases {
             let entry = actionItem(pane.title, #selector(openSettingsPane(_:)))
@@ -396,9 +411,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         }
         settings.submenu = settingsMenu
         menu.addItem(settings)
-        let clicks = actionItem("滑鼠穿透", #selector(togglePassThrough))
+        let clicks = actionItem(tr("滑鼠穿透", "Click-Through Captions"), #selector(togglePassThrough))
         clicks.state = passThrough ? .on : .off
         menu.addItem(clicks)
+        let languageItem = NSMenuItem(title: tr("介面語言", "Language") + " · " + uiLanguage.rawValue, action: nil, keyEquivalent: "")
+        let languageMenu = NSMenu()
+        for language in UILanguage.allCases {
+            let entry = actionItem(language.rawValue, #selector(chooseLanguage(_:)))
+            entry.representedObject = language.rawValue
+            entry.state = language == uiLanguage ? .on : .off
+            languageMenu.addItem(entry)
+        }
+        languageItem.submenu = languageMenu
+        menu.addItem(languageItem)
         menu.addItem(.separator())
         for browser in Browser.allCases {
             let entry = NSMenuItem(title: browser.rawValue, action: #selector(pickBrowser(_:)), keyEquivalent: "")
@@ -409,27 +434,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
             menu.addItem(entry)
         }
         if recorder.browser == .safari {
-            let warning = NSMenuItem(title: "可能同時錄到其他 WebKit App，請先暫停其播放", action: nil, keyEquivalent: "")
+            let warning = NSMenuItem(title: tr("可能同時錄到其他 WebKit App，請先暫停其播放", "May also capture other WebKit apps — pause their playback first"), action: nil, keyEquivalent: "")
             warning.isEnabled = false
             menu.addItem(warning)
         }
 
         menu.addItem(.separator())
         if recorder.recording {
-            menu.addItem(actionItem("停止並存檔", #selector(stopRecording)))
+            menu.addItem(actionItem(tr("停止並存檔", "Stop & Save"), #selector(stopRecording)))
         } else if subtitles == nil && !downloading {
-            menu.addItem(actionItem("查看發聲程序", #selector(inspect)))
-            menu.addItem(actionItem("開始錄音", #selector(startRecording)))
+            menu.addItem(actionItem(tr("查看發聲程序", "Show Audible Processes"), #selector(inspect)))
+            menu.addItem(actionItem(tr("開始錄音", "Start Recording"), #selector(startRecording)))
             if let url = recorder.saved {
-                menu.addItem(actionItem("回放錄音", #selector(replayRecording)))
-                let reveal = actionItem("在 Finder 顯示", #selector(reveal(_:)))
+                menu.addItem(actionItem(tr("回放錄音", "Play Recording"), #selector(replayRecording)))
+                let reveal = actionItem(tr("在 Finder 顯示", "Reveal in Finder"), #selector(reveal(_:)))
                 reveal.representedObject = url
                 menu.addItem(reveal)
             }
         }
 
         menu.addItem(.separator())
-        menu.addItem(actionItem("結束", #selector(quit)))
+        menu.addItem(actionItem(tr("結束", "Quit"), #selector(quit)))
     }
 
     private func actionItem(_ title: String, _ action: Selector) -> NSMenuItem {

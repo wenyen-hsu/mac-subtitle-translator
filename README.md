@@ -12,6 +12,7 @@ LiveCaptions 是一款 macOS 即時字幕與翻譯 App。它會擷取 Chrome 或
   - **Apple 內建**：SpeechTranscriber + Apple Translation
   - **本機離線**：Cohere Transcribe 2.0 Nano + Hy-MT3-1.8B
 - 20 種字幕目標語言；原文語言會依所選引擎自動過濾
+- 中英文介面切換，預設跟隨系統語言
 - 一鍵跳轉到正確的 macOS 系統設定頁：
   - 翻譯語言下載
   - 螢幕與系統音訊錄製權限
