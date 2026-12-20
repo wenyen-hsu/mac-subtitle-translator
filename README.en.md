@@ -1,0 +1,186 @@
+# LiveCaptions (mac-subtitle-translator)
+
+**Language / 語言：** **English** | [繁體中文](README.md)
+
+LiveCaptions is a macOS live-captioning and translation app. It captures audio playing in Chrome or Safari, transcribes it, and shows the original text and translation in a movable floating caption panel that can optionally ignore mouse events.
+
+## Features
+
+- Captures audio from a single selected browser without a virtual audio driver
+- Floating live captions with bilingual, original-only, or translation-only display modes
+- Two engines:
+  - **Apple built-in**: SpeechTranscriber + Apple Translation
+  - **Offline on-device**: Cohere Transcribe 2.0 Nano + Hy-MT3-1.8B
+- 20 target caption languages; source languages are filtered automatically for the selected engine
+- One-click navigation to the correct macOS System Settings page:
+  - Translation language downloads
+  - Screen & System Audio Recording permission
+  - Speech Recognition permission
+- Recording probe, playback, and Finder reveal tools for diagnosing silent captures and permission problems
+- Both a status-bar menu and a full control window
+
+## Requirements
+
+- macOS 26.0 or later; currently verified on macOS 27.2.1
+- Apple Silicon Mac (MLX is required for the offline model; 16 GB RAM or more is recommended)
+- Swift 6 / Xcode 26 or later; currently verified with Xcode 27.3
+- Chrome or Safari
+- [`uv`](https://github.com/astral-sh/uv), only when using the offline model:
+
+```bash
+brew install uv
+```
+
+## Build
+
+```bash
+git clone https://github.com/wenyen-hsu/mac-subtitle-translator.git
+cd mac-subtitle-translator
+./build.sh
+```
+
+The app is created at:
+
+```text
+.build/LiveCaptions.app
+```
+
+You can copy it to the Desktop or Applications, for example:
+
+```bash
+ditto .build/LiveCaptions.app "$HOME/Desktop/LiveCaptions.app"
+open "$HOME/Desktop/LiveCaptions.app"
+```
+
+## First use
+
+1. Play audible video or audio in Chrome or Safari.
+2. Open LiveCaptions.
+3. Choose the browser, source language, caption language, and display mode in the control window.
+4. The first time you record or start captions, macOS may ask for Screen & System Audio Recording permission. The app opens the corresponding settings page directly; you can also use the “Audio Recording Permission” button in the control window.
+5. Click “Start Live Captions”.
+
+If a translation language pack is missing, the app jumps directly to System Settings → General → Language & Region → Translation Languages. Return to the app after the download finishes and start captions again.
+
+## Engines
+
+### Apple built-in
+
+Uses the macOS SpeechTranscriber and Translation frameworks.
+
+Advantages:
+
+- No 1.6 GB model download
+- Integrated with macOS language-pack management
+- Apple speech assets can be downloaded automatically when needed
+
+Notes:
+
+- Whether translation is fully on-device depends on the macOS translation language and “On-Device Mode” settings.
+- Apple Speech supports fewer source languages than Apple Translation supports as target languages, so LiveCaptions filters the source list automatically.
+
+### Offline on-device model
+
+Uses Cohere Transcribe 2.0 Nano for speech recognition and Hy-MT3-1.8B for translation. The first download is approximately 1.6 GB; after installation, recognition and translation can run offline.
+
+Choose “Cohere Nano + Hy-MT3” in the control window, then click “Download Models”. Models are installed in:
+
+```text
+~/Library/Application Support/LiveCaptions/models-v1
+```
+
+The Python environment is installed in:
+
+```text
+~/Library/Application Support/LiveCaptions/mlx-v1
+```
+
+## Language support
+
+### Target caption languages
+
+Both engines support these 20 target languages:
+
+English, 繁體中文, 简体中文, 日本語, 한국어, Français, Deutsch, Español, Italiano, Português (Brasil), हिन्दी, العربية, Nederlands, Polski, Tiếng Việt, Bahasa Indonesia, Русский, ไทย, Türkçe, Українська
+
+### Source languages supported by Apple built-in recognition
+
+English, 繁體中文, 简体中文, 日本語, 한국어, Français, Deutsch, Español, Italiano, Português (Brasil), हिन्दी
+
+### Source languages supported by the offline model
+
+English, 繁體中文, 简体中文, 日本語, 한국어, Français, Deutsch, Español, Italiano, Português (Brasil), العربية, Nederlands, Polski, Tiếng Việt
+
+Traditional Chinese and Simplified Chinese are both Mandarin as spoken languages; the two source options primarily control whether transcripts are presented in traditional or simplified characters. If the selected source language is unavailable after switching engines, LiveCaptions automatically falls back to English.
+
+## Recording diagnostics
+
+The status-bar menu includes tools to:
+
+- Inspect currently playing audio processes
+- Start recording
+- Stop and save
+- Replay a recording
+- Reveal the recording in Finder
+
+Diagnostic recordings are stored in:
+
+```text
+~/Library/Application Support/LiveCaptions/Recordings
+```
+
+If a recording is nearly silent, check that:
+
+- The media is audible and not paused
+- The correct browser is selected
+- Screen & System Audio Recording permission is enabled
+- The audio is not protected by DRM or another content-protection mechanism
+
+## Troubleshooting
+
+### Why can Safari capture audio from other apps?
+
+Safari and some WebKit apps share audio processes. When Safari is selected, pause playback in other WebKit apps first.
+
+### Why does permission disappear after rebuilding?
+
+`build.sh` currently uses ad-hoc signing, which is convenient for development. Some macOS permission records may treat differently signed binaries as different apps. If you rebuild frequently, use a stable Apple Development signing identity instead.
+
+### The translation language is downloaded, but no translation appears
+
+Check that:
+
+- Display mode is not “original only”
+- The source and target languages are not the same
+- The language pack has completely finished downloading in System Settings
+- Apple Translation supports that language pair; if necessary, try the offline model instead
+
+## Development
+
+Run tests:
+
+```bash
+swift test
+```
+
+Rebuild the app:
+
+```bash
+./build.sh
+```
+
+Project layout:
+
+```text
+Sources/CaptureCore/       Testable language, engine, and audio core logic
+Sources/LiveCaptions/      App, control window, caption panel, settings links, and model management
+Models/                    Offline-model installer and Python worker
+Tests/CaptureCoreTests/    Swift Testing tests
+```
+
+## Privacy
+
+- Audio is captured only from the browser selected by the user.
+- Diagnostic recordings remain in the local Application Support folder.
+- After the offline models are downloaded, speech recognition and translation do not need to be sent to an external service.
+- The Apple built-in engine uses system frameworks. Whether translation is processed on-device depends on macOS translation privacy and language-pack settings.
