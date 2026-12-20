@@ -1,5 +1,9 @@
 import AppKit
 
+private final class PassiveGlassEffectView: NSGlassEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 @MainActor
 final class CaptionPanel: NSPanel {
     private let original = NSTextField(wrappingLabelWithString: "")
@@ -37,7 +41,7 @@ final class CaptionPanel: NSPanel {
         original.font = .systemFont(ofSize: 19, weight: .medium)
         translated.font = .systemFont(ofSize: 24, weight: .semibold)
         translated.textColor = NSColor(red: 1, green: 0.9, blue: 0.57, alpha: 1)
-        let glass = NSGlassEffectView()
+        let glass = PassiveGlassEffectView()
         glass.cornerRadius = 22
         glass.style = .clear
         glass.tintColor = NSColor.black.withAlphaComponent(0.4)
@@ -51,10 +55,12 @@ final class CaptionPanel: NSPanel {
         translated.stringValue = String(target.suffix(64))
         original.isHidden = source.isEmpty
         translated.isHidden = target.isEmpty
-        let height = stack.fittingSize.height
-        var next = frame
-        next.size.height = max(54, height)
-        setFrame(next, display: true)
+        let height = max(54, stack.fittingSize.height)
+        if abs(height - frame.size.height) > 0.5 {
+            var next = frame
+            next.size.height = height
+            setFrame(next, display: true)
+        }
         if !isVisible { orderFrontRegardless() }
     }
 }

@@ -172,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
     private lazy var panel = CaptionPanel()
     @Published private(set) var subtitles: Task<Void, Never>?
     private var hideTimer: Task<Void, Never>?
-    @Published private(set) var passThrough = true
+    @Published private(set) var passThrough = false
 
     private func display(_ source: String, _ translation: String) {
         let lines = options.lines(source, translation)
