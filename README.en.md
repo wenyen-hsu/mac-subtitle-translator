@@ -31,7 +31,18 @@ LiveCaptions is a macOS live-captioning and translation app. It captures audio p
 brew install uv
 ```
 
+## Download and install
+
+If you do not want to compile it yourself, download the prebuilt app:
+
+1. Download `LiveCaptions-macOS.zip` from [Releases](https://github.com/wenyen-hsu/mac-subtitle-translator/releases/latest)
+2. Unzip it and move `LiveCaptions.app` to Applications or your Desktop
+3. **First launch**: right-click the app icon → **Open** → **Open** again
+
+> The released build is ad-hoc signed (not notarized by Apple), so macOS will warn that the developer cannot be verified on first launch. Opening it once via right-click → Open is enough; afterwards it opens normally with a double-click.
+
 ## Build
+
 
 ```bash
 git clone https://github.com/wenyen-hsu/mac-subtitle-translator.git

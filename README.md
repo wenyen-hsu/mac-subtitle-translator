@@ -31,7 +31,18 @@ LiveCaptions 是一款 macOS 即時字幕與翻譯 App。它會擷取 Chrome 或
 brew install uv
 ```
 
+## 下載安裝
+
+不想自己編譯的話，可以直接下載建好的 App：
+
+1. 到 [Releases](https://github.com/wenyen-hsu/mac-subtitle-translator/releases/latest) 下載 `LiveCaptions-macOS.zip`
+2. 解壓縮後把 `LiveCaptions.app` 放到 Applications 或桌面
+3. **首次開啟**：在 App 圖示上按右鍵 →「打開」→ 再按「打開」
+
+> 目前釋出的版本使用 ad-hoc 簽名（未經 Apple 公證），所以第一次開啟時 macOS 會提示「無法驗證開發者」。用右鍵「打開」的方式啟動一次即可，之後就能正常雙擊開啟。
+
 ## 建置
+
 
 ```bash
 git clone https://github.com/wenyen-hsu/mac-subtitle-translator.git
