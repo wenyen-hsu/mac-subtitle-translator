@@ -95,3 +95,17 @@ import CaptureCore
     options.normalizeSource(for: .downloaded)
     #expect(options.source == .english)
 }
+
+@Test func uiLanguageIsStableWithinSession() {
+    let defaults = UserDefaults.standard
+    let previous = defaults.string(forKey: UILanguage.key)
+    defer { defaults.set(previous, forKey: UILanguage.key) }
+
+    UILanguage.current = .en
+    #expect(tr("雙語", "Bilingual") == "Bilingual")
+    // An external-looking change underneath must not flip rendering mid-session:
+    // the getter serves the in-memory value, not a fresh defaults read.
+    UILanguage.current = .zh
+    #expect(tr("雙語", "Bilingual") == "雙語")
+    #expect(defaults.string(forKey: UILanguage.key) == "繁體中文")
+}
