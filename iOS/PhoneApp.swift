@@ -24,6 +24,25 @@ struct Home: View {
                     SubtitlePreview(video: video).aspectRatio(2.4, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 18))
                         .accessibilityLabel(session.original + session.translated)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("字幕大小")
+                            Picker("字幕大小", selection: $video.fontSize) {
+                                Text("小").tag(-1)
+                                Text("標準").tag(0)
+                                Text("大").tag(1)
+                            }.pickerStyle(.segmented)
+                        }
+                        HStack {
+                            Text("字幕背景")
+                            Picker("字幕背景", selection: $video.darkBackground) {
+                                Text("霧面玻璃").tag(false)
+                                Text("深色").tag(true)
+                            }.pickerStyle(.segmented)
+                        }
+                        Text("子母畫面可用兩指縮放、拖至角落。霧面效果不會透出底下的影片。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     HStack {
                         metric("收到音訊", session.received)
                         metric("有聲片段", session.audible)
