@@ -7,6 +7,7 @@ struct CaptionPipeline {
     let source: String
     let target: String?
     var showOriginal = true
+    var onTiming: @MainActor @Sendable (CaptionTiming) -> Void = { _ in }
     typealias Render = @MainActor @Sendable (String, String) -> Void
 
     private func translator() async throws -> TranslationSession? {
@@ -36,87 +37,132 @@ struct CaptionPipeline {
         }
         try Task.checkCancellation()
         let (inputs, feed) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(150))
-        let (phrases, pending) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (updates, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let presenter = await CaptionPresenter(render: render, showOriginal: showOriginal, onTiming: onTiming)
         try await analyzer.start(inputSequence: inputs)
         await render(tr("正在聆聽…", "Listening…"), "")
         defer {
             feed.finish()
-            pending.finish()
-            Task { await analyzer.cancelAndFinishNow() }
+            signal.finish()
         }
-        let caption = await LiveCaption()
+        defer { Task { await analyzer.cancelAndFinishNow() } }
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                defer { feed.finish() }
+                defer {
+                    feed.finish()
+                    if Task.isCancelled { Task { await analyzer.cancelAndFinishNow() } }
+                }
                 var converter = PCMConverter(format: format)
+                var first = true
                 for await buffer in audio {
                     let converted = try converter.convert(buffer)
-                    if converted.frameLength > 0 { feed.yield(AnalyzerInput(buffer: converted)) }
+                    guard converted.frameLength > 0 else { continue }
+                    if first {
+                        await presenter.startClock(duration: Double(converted.frameLength) / format.sampleRate)
+                        first = false
+                    }
+                    feed.yield(AnalyzerInput(buffer: converted))
+                }
+                feed.finish()
+                if !Task.isCancelled {
+                    try await analyzer.finalizeAndFinishThroughEndOfInput()
                 }
             }
             group.addTask {
-                var submission: Task<Void, Never>?
-                defer {
-                    submission?.cancel()
-                    pending.finish()
-                }
-                var previous = ""
-                var lastRequest = ""
+                defer { signal.finish() }
                 for try await result in speech.results {
-                    var text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                    try Task.checkCancellation()
+                    let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else { continue }
-                    if text != previous {
-                        previous = text
-                        let transcript = text
-                        await MainActor.run {
-                            caption.recognize(transcript)
-                            if showOriginal { render(transcript, caption.translation) }
-                        }
-                    }
-                    guard translation != nil else { continue }
-                    // The last English token may still be part of a longer word.
-                    if !result.isFinal, source.hasPrefix("en"),
-                       text.last?.isLetter == true, let separator = text.lastIndex(of: " ") {
-                        text = String(text[..<separator])
-                    }
-                    guard !text.isEmpty, text != lastRequest else { continue }
-                    lastRequest = text
-                    // Speech can emit several revisions of the same audio in one burst.
-                    submission?.cancel()
-                    if result.isFinal {
-                        pending.yield(text)
-                    } else {
-                        submission = Task { [text] in
-                            do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
-                            pending.yield(text)
-                        }
-                    }
+                    await presenter.receive(text, final: result.isFinal, end: result.range.end.seconds,
+                                            translating: translation != nil, english: source.hasPrefix("en"))
+                    if translation != nil { signal.yield(()) }
                 }
             }
             if let translation {
                 group.addTask {
-                    // Prepare the installed pair while speech recognition gathers audio.
                     try await translation.prepareTranslation()
-                    for await text in phrases {
-                        try Task.checkCancellation()
-                        let translated = try await translation.translate(text)
-                        try Task.checkCancellation()
-                        await MainActor.run {
-                            if caption.accept(translated.targetText, for: text) {
-                                render(caption.original, caption.translation)
+                    for await _ in updates {
+                        // Collapse a burst of partial revisions before taking the latest one.
+                        if await !presenter.queue.hasFinals { try await Task.sleep(for: .milliseconds(25)) }
+                        while let phrase = await presenter.queue.next() {
+                            try Task.checkCancellation()
+                            let response = try await translation.translate(phrase.text)
+                            try Task.checkCancellation()
+                            await presenter.present(response.targetText, for: phrase)
+                            if phrase.final {
+                                // Leave completed sentences readable even when the next phrase has started.
+                                let delay = await presenter.queue.hasFinals ? 300 : 750
+                                try await Task.sleep(for: .milliseconds(delay))
+                                await presenter.resumePreview()
                             }
                         }
                     }
                 }
             }
-            defer { group.cancelAll() }
-            do {
-                try await group.next()
-            } catch {
-                await analyzer.cancelAndFinishNow()
-                throw error
+            while let _ = try await group.next() {}
+        }
+    }
+}
+
+@MainActor
+private final class CaptionPresenter {
+    let queue = TranslationQueue()
+    private let render: CaptionPipeline.Render
+    private let showOriginal: Bool
+    private let onTiming: @MainActor @Sendable (CaptionTiming) -> Void
+    private var timing = CaptionTiming()
+    private var clockOrigin = 0.0
+    private var preview = LiveCaption()
+    private var holdingFinal = false
+
+    init(render: @escaping CaptionPipeline.Render, showOriginal: Bool,
+         onTiming: @escaping @MainActor @Sendable (CaptionTiming) -> Void) {
+        self.render = render
+        self.showOriginal = showOriginal
+        self.onTiming = onTiming
+    }
+
+    func startClock(duration: Double) {
+        clockOrigin = ProcessInfo.processInfo.systemUptime - duration
+    }
+
+    func receive(_ text: String, final: Bool, end: Double, translating: Bool, english: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let audioEnd = clockOrigin + end
+        if text != preview.original {
+            preview.recognize(text)
+            if showOriginal && !holdingFinal && !queue.hasFinals { render(text, preview.translation) }
+        }
+        if translating {
+            var request = text
+            if !final, english, text.last?.isLetter == true, let space = text.lastIndex(of: " ") {
+                request = String(text[..<space])
             }
-            await analyzer.cancelAndFinishNow()
+            queue.submit(request, final: final, audioEnd: audioEnd, now: now)
+        } else if final {
+            timing.record(audioEnd: audioEnd, recognizedAt: now, translatedAt: nil)
+            onTiming(timing)
+        }
+        if final { preview = LiveCaption() }
+    }
+
+    func present(_ translation: String, for phrase: TranslationQueue.Phrase) {
+        if phrase.final {
+            holdingFinal = true
+            render(phrase.text, translation)
+            timing.record(audioEnd: phrase.audioEnd, recognizedAt: phrase.recognizedAt,
+                          translatedAt: ProcessInfo.processInfo.systemUptime)
+            onTiming(timing)
+        } else if queue.currentID == phrase.id && preview.accept(translation, for: phrase.text) {
+            render(preview.original, translation)
+        }
+    }
+
+    func resumePreview() {
+        holdingFinal = false
+        if showOriginal && !queue.hasFinals && !preview.original.isEmpty {
+            render(preview.original, preview.translation)
         }
     }
 }
@@ -126,7 +172,7 @@ struct PCMConverter {
     var converter: AVAudioConverter?
 
     mutating func convert(_ buffer: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
-        if converter == nil {
+        if converter?.inputFormat != buffer.format {
             converter = AVAudioConverter(from: buffer.format, to: format)
             converter?.primeMethod = .none
         }

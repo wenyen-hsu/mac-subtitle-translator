@@ -21,7 +21,7 @@ struct Home: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Label(session.status, systemImage: session.active ? "waveform" : "captions.bubble")
                         .font(.headline).foregroundStyle(.teal)
-                    SubtitlePreview(video: video).aspectRatio(2.4, contentMode: .fit)
+                    SubtitlePreview(video: video).aspectRatio(video.compact ? 960.0 / 180 : 2.4, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 18))
                         .accessibilityLabel(session.original + session.translated)
                     VStack(alignment: .leading, spacing: 12) {
@@ -40,18 +40,33 @@ struct Home: View {
                                 Text("深色").tag(true)
                             }.pickerStyle(.segmented)
                         }
+                        Toggle("只顯示繁中（窄版）", isOn: $video.compact)
+                            .disabled(!session.translate || session.active)
+                        Toggle("關閉浮窗後繼續辨識", isOn: $video.keepListening)
+                        Text(video.keepListening ? "請回到 App 按停止擷取。" : "關閉浮窗或系統結束浮窗時會停止擷取。")
+                            .font(.footnote).foregroundStyle(.secondary)
                         Text("子母畫面可用兩指縮放、拖至角落。霧面效果不會透出底下的影片。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     HStack {
                         metric("收到音訊", session.received)
                         metric("有聲片段", session.audible)
-                        metric("開始至首字", session.firstText)
+                    }
+                    HStack {
+                        metric("英文定稿", session.timing.recognition)
+                        metric("繁中定稿", session.timing.translation)
+                        metric("近期 P95", session.timing.p95)
+                    }
+                    if !session.performance.isEmpty {
+                        Text(session.performance).font(.caption.monospacedDigit())
                     }
                     if session.received > 5 && session.audible == 0 {
                         Text("目前只收到靜音。請確認影片正在播放，或換一段非受保護的影片。")
                     }
                     Toggle("英文 → 繁體中文", isOn: $session.translate).disabled(session.active)
+                    .onChange(of: session.translate) { _, enabled in
+                        if !enabled { video.compact = false }
+                    }
                     if session.translate && !session.active {
                         Button("準備翻譯語言包") {
                             resources = "正在檢查語言包…"

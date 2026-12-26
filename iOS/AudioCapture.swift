@@ -1,3 +1,4 @@
+import UIKit
 import AVFoundation
 import ScreenCaptureKit
 import CaptureCore
@@ -49,7 +50,25 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
     @Published var translated = ""
     @Published var received = 0.0
     @Published var audible = 0.0
-    @Published var firstText: Double?
+    @Published var timing = CaptionTiming()
+    @Published var performance = ""
+    private var initialBattery: Float = -1
+    private var initialFrames = 0
+    private var startedAt = 0.0
+    private var nextReading = 0.0
+    private var worstHeat = 0
+
+    private func updatePerformance() {
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        guard elapsed > 0 else { return }
+        let battery = UIDevice.current.batteryLevel
+        let change = initialBattery >= 0 && battery >= 0 ? String(format: "%+.0f%%", (battery - initialBattery) * 100) : "—"
+        let heat = ProcessInfo.processInfo.thermalState.rawValue
+        worstHeat = max(worstHeat, heat)
+        let labels = ["正常", "微熱", "高溫", "過熱"]
+        let rate = Double(video.frames - initialFrames) / elapsed
+        performance = String(format: "%.0f 秒 · 電量 %@ · 熱狀態 %@（最高 %@）· %.2f 畫格/秒", elapsed, change, labels[min(heat, 3)], labels[min(worstHeat, 3)], rate)
+    }
     let video = CaptionVideo()
     private var stream: SCStream?
     private var sink: AudioSink?
@@ -60,6 +79,14 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
     override init() {
         super.init()
         picker.add(self)
+        video.onDismiss = { [weak self] in
+            guard let self, self.active else { return }
+            if self.video.keepListening {
+                self.status = "浮窗已關閉，仍在擷取"
+            } else {
+                self.stop("浮窗已關閉，已停止擷取")
+            }
+        }
     }
 
     func start() {
@@ -73,7 +100,11 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
         active = true
         received = 0
         audible = 0
-        firstText = nil
+        timing = CaptionTiming()
+        performance = ""
+        nextReading = 0
+        worstHeat = 0
+        if !translate { video.compact = false }
         original = ""
         translated = ""
         status = "請選擇整個螢幕"
@@ -116,23 +147,32 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
                 guard let self, let capture, self.stream === capture else { return }
                 self.received = received
                 self.audible = audible
+                if received >= self.nextReading && self.startedAt > 0 {
+                    self.updatePerformance()
+                    self.nextReading = received + 5
+                }
             }
         }
         do {
             try capture.addStreamOutput(output, type: .audio, sampleHandlerQueue: DispatchQueue(label: "LiveCaptions.audio"))
             try await capture.startCapture()
             guard stream === capture else { try? await capture.stopCapture(); return }
-            let start = Date()
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            initialBattery = UIDevice.current.batteryLevel
+            initialFrames = video.frames
+            startedAt = ProcessInfo.processInfo.systemUptime
             status = "準備辨識英文…"
-            let pipeline = CaptionPipeline(source: "en-US", target: translate ? "zh-Hant" : nil)
+            let pipeline = CaptionPipeline(source: "en-US", target: translate ? "zh-Hant" : nil,
+                                           showOriginal: !video.compact, onTiming: { [weak self] sample in
+                if self?.stream === capture { self?.timing = sample }
+            })
             task = Task { [weak self] in
                 do {
                     try await pipeline.run(output.audio) { [weak self] text, translation in
                         guard let self, self.stream === capture, !Task.isCancelled else { return }
-                        if text.hasSuffix("…") && self.firstText == nil {
+                        if text.hasSuffix("…") && self.original.isEmpty {
                             self.status = text
                         } else {
-                            if self.firstText == nil { self.firstText = Date().timeIntervalSince(start) }
                             self.status = "辨識中"
                             self.original = text
                             self.translated = translation
@@ -149,6 +189,11 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
 
     func stop(_ message: String = "已停止，保留最後一段字幕") {
         waiting = false
+        if startedAt > 0 {
+            updatePerformance()
+            startedAt = 0
+            UIDevice.current.isBatteryMonitoringEnabled = false
+        }
         active = false
         status = message
         task?.cancel()

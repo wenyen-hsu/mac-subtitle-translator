@@ -18,6 +18,22 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
     private var controller: AVPictureInPictureController?
     @Published var message = ""
     @Published var floating = false
+    var onDismiss: (() -> Void)?
+    private var sessionStopping = false
+    private var restoring = false
+    private var refresh: Task<Void, Never>?
+    private var pool: CVPixelBufferPool?
+    private(set) var frames = 0
+    @Published var compact = UserDefaults.standard.bool(forKey: "compactCaptions") {
+        didSet {
+            UserDefaults.standard.set(compact, forKey: "compactCaptions")
+            pool = nil
+            draw(latest.0, latest.1)
+        }
+    }
+    @Published var keepListening = UserDefaults.standard.bool(forKey: "keepListening") {
+        didSet { UserDefaults.standard.set(keepListening, forKey: "keepListening") }
+    }
     private var latest = ("LiveCaptions", "等待影片播放")
     @Published var fontSize = UserDefaults.standard.integer(forKey: "captionFontSize") {
         didSet {
@@ -46,7 +62,7 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
     }
 
     func toggle() {
-        if floating { stop(); return }
+        if floating { controller?.stopPictureInPicture(); return }
         guard let controller else { return }
         do {
             let audio = AVAudioSession.sharedInstance()
@@ -58,11 +74,14 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
                 return
             }
             message = ""
+            sessionStopping = false
+            restoring = false
             controller.startPictureInPicture()
         } catch { message = error.localizedDescription; releaseAudio() }
     }
 
     func stop() {
+        sessionStopping = true
         controller?.stopPictureInPicture()
         releaseAudio()
     }
@@ -91,10 +110,27 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
 
     func draw(_ original: String, _ translation: String) {
         latest = (original, translation)
-        let width = 960, height = 400
+        guard refresh == nil else { return }
+        refresh = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            guard let self else { return }
+            self.refresh = nil
+            self.render(self.latest.0, self.latest.1)
+        }
+    }
+
+    private func render(_ original: String, _ translation: String) {
+        let width = 960, height = compact ? 180 : 400
+        if pool == nil {
+            let attributes: [CFString: Any] = [
+                kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
+                kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferIOSurfacePropertiesKey: [:] as NSDictionary
+            ]
+            CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
+        }
         var pixel: CVPixelBuffer?
-        let settings = [kCVPixelBufferIOSurfacePropertiesKey: [:] as NSDictionary] as CFDictionary
-        guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, settings, &pixel) == 0, let pixel else { return }
+        guard let pool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixel) == 0, let pixel else { return }
         CVPixelBufferLockBaseAddress(pixel, [])
         if let context = CGContext(data: CVPixelBufferGetBaseAddress(pixel), width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pixel), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
             drawBackground(in: context, bounds: CGRect(x: 0, y: 0, width: width, height: height))
@@ -118,14 +154,24 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
                     let count = (low + high + 1) / 2
                     let candidate = String(tail.suffix(count)) as NSString
                     let rect = candidate.boundingRect(with: limit, options: .usesLineFragmentOrigin, attributes: attributes, context: nil)
-                    if rect.height <= 180 { low = count } else { high = count - 1 }
+                    if rect.height <= (compact ? font.lineHeight * 1.4 : 180) { low = count } else { high = count - 1 }
                 }
-                let visible = String(tail.suffix(low)) as NSString
+                var suffix = text.suffix(low)
+                if suffix.count < text.count, let first = suffix.first, first.isASCII,
+                   text[text.index(before: suffix.startIndex)].isLetter,
+                   let space = suffix.firstIndex(of: " ") {
+                    suffix = suffix[suffix.index(after: space)...]
+                }
+                let visible = String(suffix) as NSString
                 let rect = visible.boundingRect(with: limit, options: .usesLineFragmentOrigin, attributes: attributes, context: nil)
                 visible.draw(in: CGRect(x: 28, y: center - ceil(rect.height) / 2, width: 904, height: 180), withAttributes: attributes)
             }
-            line(original, center: translation.isEmpty ? 200 : 105, size: 47, color: .white)
-            line(translation, center: 295, size: 58, color: .systemYellow)
+            if compact {
+                line(translation.isEmpty ? "等待繁中翻譯…" : translation, center: 90, size: 58, color: .systemYellow)
+            } else {
+                line(original, center: translation.isEmpty ? 200 : 105, size: 47, color: .white)
+                line(translation, center: 295, size: 58, color: .systemYellow)
+            }
             UIGraphicsPopContext()
         }
         CVPixelBufferUnlockBaseAddress(pixel, [])
@@ -137,12 +183,23 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
         let renderer = preview.display.sampleBufferRenderer
         if renderer.status == .failed { renderer.flush() }
         renderer.enqueue(frame)
+        frames += 1
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) { floating = true }
-    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) { floating = false; releaseAudio() }
+    func pictureInPictureController(_ controller: AVPictureInPictureController,
+                                    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+        restoring = true
+        completion(true)
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        floating = false
+        releaseAudio()
+        if !restoring && !sessionStopping { onDismiss?() }
+    }
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) { message = error.localizedDescription; releaseAudio() }
-    func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) { if !playing { stop() } }
+    func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) { if !playing { controller.stopPictureInPicture() } }
     func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange { CMTimeRange(start: .zero, duration: .positiveInfinity) }
     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { false }
     func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize size: CMVideoDimensions) {}

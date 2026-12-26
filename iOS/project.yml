@@ -8,7 +8,7 @@ settings:
     DEVELOPMENT_TEAM: QSJ2X775UA
     GENERATE_INFOPLIST_FILE: YES
     MARKETING_VERSION: '1.0'
-    CURRENT_PROJECT_VERSION: 4
+    CURRENT_PROJECT_VERSION: 5
 targets:
   CaptureCore:
     type: library.static
