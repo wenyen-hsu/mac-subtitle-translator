@@ -1,3 +1,4 @@
+import CaptureCore
 import AVKit
 import SwiftUI
 
@@ -24,17 +25,45 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
     private var refresh: Task<Void, Never>?
     private var pool: CVPixelBufferPool?
     private(set) var frames = 0
+    @Published private(set) var landscape = false
+    @Published var alwaysWide = UserDefaults.standard.bool(forKey: "alwaysWideCaptions") {
+        didSet {
+            UserDefaults.standard.set(alwaysWide, forKey: "alwaysWideCaptions")
+            resizeFrame()
+        }
+    }
+    private var frameWidth: Int { alwaysWide || landscape ? 1440 : 960 }
+    private var frameHeight: Int { compact ? 180 : 400 }
+    var aspectRatio: CGFloat { CGFloat(frameWidth) / CGFloat(frameHeight) }
+
+    func updateOrientation() {
+        let device = UIDevice.current.orientation
+        // Ignore face-up, face-down and unknown readings between rotations.
+        guard device.isLandscape || device.isPortrait else { return }
+        setLandscape(device.isLandscape)
+    }
+
+    func setLandscape(_ value: Bool) {
+        guard landscape != value else { return }
+        landscape = value
+        if !alwaysWide { resizeFrame() }
+    }
+
+    private func resizeFrame() {
+        pool = nil
+        draw(latest.0, latest.1)
+    }
+
     @Published var compact = UserDefaults.standard.bool(forKey: "compactCaptions") {
         didSet {
             UserDefaults.standard.set(compact, forKey: "compactCaptions")
-            pool = nil
-            draw(latest.0, latest.1)
+            resizeFrame()
         }
     }
     @Published var keepListening = UserDefaults.standard.bool(forKey: "keepListening") {
         didSet { UserDefaults.standard.set(keepListening, forKey: "keepListening") }
     }
-    private var latest = ("LiveCaptions", "等待影片播放")
+    private var latest = ("LiveCaptions", tr("等待影片播放", "Waiting for playback"))
     @Published var fontSize = UserDefaults.standard.integer(forKey: "captionFontSize") {
         didSet {
             UserDefaults.standard.set(fontSize, forKey: "captionFontSize")
@@ -52,13 +81,22 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
         super.init()
         draw(latest.0, latest.1)
         guard AVPictureInPictureController.isPictureInPictureSupported() else {
-            message = "裝置不支援子母畫面"
+            message = tr("裝置不支援子母畫面", "Picture in Picture is unavailable on this device.")
             return
         }
         let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: preview.display, playbackDelegate: self)
         controller = AVPictureInPictureController(contentSource: source)
         controller?.delegate = self
         controller?.requiresLinearPlayback = true
+    }
+
+    func refreshLanguage() {
+        message = controller == nil ? tr("裝置不支援子母畫面", "Picture in Picture is unavailable on this device.") : ""
+        if latest.0 == "LiveCaptions" || latest.1.isEmpty && latest.0.hasSuffix("…") {
+            draw("LiveCaptions", tr("等待影片播放", "Waiting for playback"))
+        } else {
+            draw(latest.0, latest.1)
+        }
     }
 
     func toggle() {
@@ -69,7 +107,7 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
             try audio.setCategory(.playback, mode: .moviePlayback, options: .mixWithOthers)
             try audio.setActive(true)
             guard controller.isPictureInPicturePossible else {
-                message = "子母畫面尚未就緒，請稍後再試"
+                message = tr("子母畫面尚未就緒，請稍後再試", "Picture in Picture is not ready. Try again shortly.")
                 releaseAudio()
                 return
             }
@@ -120,7 +158,7 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
     }
 
     private func render(_ original: String, _ translation: String) {
-        let width = 960, height = compact ? 180 : 400
+        let width = frameWidth, height = frameHeight
         if pool == nil {
             let attributes: [CFString: Any] = [
                 kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
@@ -145,9 +183,9 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
                 guard !text.isEmpty else { return }
                 let font = UIFont.systemFont(ofSize: size * scale, weight: .semibold)
                 let attributes: [NSAttributedString.Key: Any] = [.paragraphStyle: style, .foregroundColor: color, .font: font]
-                let limit = CGSize(width: 904, height: CGFloat.greatestFiniteMagnitude)
+                let limit = CGSize(width: CGFloat(width - 56), height: CGFloat.greatestFiniteMagnitude)
                 // Keep the latest words visible when the transcriber extends a sentence.
-                let tail = text.suffix(120)
+                let tail = text.suffix(width / 8)
                 var low = 1
                 var high = tail.count
                 while low < high {
@@ -164,10 +202,10 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
                 }
                 let visible = String(suffix) as NSString
                 let rect = visible.boundingRect(with: limit, options: .usesLineFragmentOrigin, attributes: attributes, context: nil)
-                visible.draw(in: CGRect(x: 28, y: center - ceil(rect.height) / 2, width: 904, height: 180), withAttributes: attributes)
+                visible.draw(in: CGRect(x: 28, y: center - ceil(rect.height) / 2, width: limit.width, height: 180), withAttributes: attributes)
             }
             if compact {
-                line(translation.isEmpty ? "等待繁中翻譯…" : translation, center: 90, size: 58, color: .systemYellow)
+                line(translation.isEmpty ? tr("等待譯文…", "Waiting for translation…") : translation, center: 90, size: 58, color: .systemYellow)
             } else {
                 line(original, center: translation.isEmpty ? 200 : 105, size: 47, color: .white)
                 line(translation, center: 295, size: 58, color: .systemYellow)

@@ -82,20 +82,21 @@ struct CaptionPipeline {
             if let translation {
                 group.addTask {
                     try await translation.prepareTranslation()
+                    var draft: (id: Int, text: String, translation: String)?
                     for await _ in updates {
                         // Collapse a burst of partial revisions before taking the latest one.
                         if await !presenter.queue.hasFinals { try await Task.sleep(for: .milliseconds(25)) }
                         while let phrase = await presenter.queue.next() {
                             try Task.checkCancellation()
-                            let response = try await translation.translate(phrase.text)
-                            try Task.checkCancellation()
-                            await presenter.present(response.targetText, for: phrase)
-                            if phrase.final {
-                                // Leave completed sentences readable even when the next phrase has started.
-                                let delay = await presenter.queue.hasFinals ? 300 : 750
-                                try await Task.sleep(for: .milliseconds(delay))
-                                await presenter.resumePreview()
+                            let result: String
+                            if let draft, draft.id == phrase.id, draft.text == phrase.text {
+                                result = draft.translation
+                            } else {
+                                result = try await translation.translate(phrase.text).targetText
                             }
+                            draft = phrase.final ? nil : (phrase.id, phrase.text, result)
+                            try Task.checkCancellation()
+                            await presenter.present(result, for: phrase)
                         }
                     }
                 }
@@ -114,7 +115,7 @@ private final class CaptionPresenter {
     private var timing = CaptionTiming()
     private var clockOrigin = 0.0
     private var preview = LiveCaption()
-    private var holdingFinal = false
+    private var previewDelay: Task<Void, Never>?
 
     init(render: @escaping CaptionPipeline.Render, showOriginal: Bool,
          onTiming: @escaping @MainActor @Sendable (CaptionTiming) -> Void) {
@@ -132,7 +133,7 @@ private final class CaptionPresenter {
         let audioEnd = clockOrigin + end
         if text != preview.original {
             preview.recognize(text)
-            if showOriginal && !holdingFinal && !queue.hasFinals { render(text, preview.translation) }
+            if showOriginal && previewDelay == nil && !queue.hasFinals { render(text, preview.translation) }
         }
         if translating {
             var request = text
@@ -149,19 +150,25 @@ private final class CaptionPresenter {
 
     func present(_ translation: String, for phrase: TranslationQueue.Phrase) {
         if phrase.final {
-            holdingFinal = true
+            // Hold back drafts only. The next final can replace this one immediately.
+            previewDelay?.cancel()
+            previewDelay = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                self?.resumePreview()
+            }
             render(phrase.text, translation)
             timing.record(audioEnd: phrase.audioEnd, recognizedAt: phrase.recognizedAt,
                           translatedAt: ProcessInfo.processInfo.systemUptime)
             onTiming(timing)
-        } else if queue.currentID == phrase.id && preview.accept(translation, for: phrase.text) {
+        } else if queue.currentID == phrase.id && preview.accept(translation, for: phrase.text), previewDelay == nil {
             render(preview.original, translation)
         }
     }
 
-    func resumePreview() {
-        holdingFinal = false
-        if showOriginal && !queue.hasFinals && !preview.original.isEmpty {
+    private func resumePreview() {
+        previewDelay = nil
+        if (showOriginal || !preview.translation.isEmpty) && !queue.hasFinals && !preview.original.isEmpty {
             render(preview.original, preview.translation)
         }
     }
