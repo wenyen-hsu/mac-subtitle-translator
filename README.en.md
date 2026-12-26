@@ -34,6 +34,8 @@ brew install uv
 
 ## Download and install
 
+**Mac preview** [Mac PR #3](https://github.com/wenyen-hsu/mac-subtitle-translator/pull/3) adds system audio capture, a level meter, startup retry and final-caption timing. Build that branch to try these features. The v1.2.1 download predates this update.
+
 If you do not want to compile it yourself, download the prebuilt app:
 
 1. Download `LiveCaptions-macOS.zip` from [Releases](https://github.com/wenyen-hsu/mac-subtitle-translator/releases/latest)
