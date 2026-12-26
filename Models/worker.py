@@ -97,7 +97,10 @@ def stream(source_locale, target, show_original):
             quiet += 1
         frames.append(samples)
         final = quiet >= 5 or len(frames) >= 80 or not packet
-        if not final and len(frames) % 10:
+        # Keep the full context for final decoding. Space out speculative passes
+        # after 2 seconds so we never splice words at an arbitrary audio cut.
+        interval = 10 if len(frames) <= 20 else 20
+        if not final and len(frames) % interval:
             continue
         if len(frames) > quiet + 1:
             text = speech.generate(np.concatenate(frames), language=source,

@@ -23,6 +23,25 @@ struct Controls: View {
                 }.labelsHidden().fixedSize()
                 if active { Image(systemName: "waveform").foregroundStyle(.green) }
             }
+            if active {
+                HStack {
+                    if let peak = app.audioPeak {
+                        Text(peak > 0.0001 ? tr("已收到聲音", "Audio detected") : tr("收到靜音", "Silent audio"))
+                        ProgressView(value: min(1, peak.squareRoot())).frame(width: 72)
+                    } else {
+                        Text(tr("尚未收到音訊", "No audio yet"))
+                    }
+                    if let recognition = app.timing.recognition {
+                        Text(String(format: tr("辨識 %.2fs", "Speech %.2fs"), recognition))
+                        if let translation = app.timing.translation {
+                            Text(String(format: tr("翻譯 %.2fs", "Translation %.2fs"), translation))
+                        }
+                        Text(String(format: "P95 %.2fs", app.timing.p95 ?? 0))
+                    }
+                }.font(.caption.monospacedDigit())
+            } else if app.retryAvailable {
+                Button(tr("重試收音", "Retry capture")) { app.toggleCaptions() }.disabled(locked)
+            }
             Picker(tr("模型", "Engine"), selection: $app.engine) {
                 ForEach(CaptionEngine.allCases, id: \.self) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented).disabled(locked)

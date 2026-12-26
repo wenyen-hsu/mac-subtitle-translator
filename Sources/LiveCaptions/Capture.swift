@@ -88,8 +88,9 @@ final class Capture {
 
     typealias Receiver = @Sendable (UnsafePointer<AudioBufferList>) -> Void
 
-    func stream(_ source: AudioSource) throws -> AsyncStream<AVAudioPCMBuffer> {
+    func stream(_ source: AudioSource, level: @escaping @Sendable (Float) -> Void = { _ in }) throws -> AsyncStream<AVAudioPCMBuffer> {
         let (stream, continuation) = AsyncStream<AVAudioPCMBuffer>.makeStream(bufferingPolicy: .bufferingNewest(100))
+        let meter = PeakMeter(report: level)
         try startTap(source) { format in
             let stride = format.mBytesPerFrame
             guard let pcm = AVAudioFormat(streamDescription: &format) else { throw CaptureError(tr("無法讀取 PCM 格式", "Cannot read PCM format")) }
@@ -107,6 +108,7 @@ final class Capture {
                           source[i].mDataByteSize == dest[i].mDataByteSize else { return }
                     to.copyMemory(from: from, byteCount: Int(source[i].mDataByteSize))
                 }
+                meter.sample(buffer)
                 continuation.yield(buffer)
             }
         }
@@ -202,4 +204,47 @@ final class Capture {
     }
 
     deinit { try? stop() }
+}
+
+// Accessed only on the serial IO queue. Limit UI notifications to four per second.
+private final class PeakMeter: @unchecked Sendable {
+    private let report: @Sendable (Float) -> Void
+    private var elapsed = 0.0
+    private var peak: Float = 0
+
+    init(report: @escaping @Sendable (Float) -> Void) { self.report = report }
+
+    func sample(_ buffer: AVAudioPCMBuffer) {
+        if let channels = buffer.floatChannelData {
+            for channel in 0..<Int(buffer.format.channelCount) {
+                for frame in stride(from: 0, to: Int(buffer.frameLength), by: 8) {
+                    peak = max(peak, abs(channels[channel][frame * buffer.stride]))
+                }
+            }
+        }
+        elapsed += Double(buffer.frameLength) / buffer.format.sampleRate
+        if elapsed >= 0.25 {
+            report(peak)
+            peak = 0
+            elapsed = 0
+        }
+    }
+}
+
+/// Each attempt owns a tap and serializes teardown behind any pending HAL call.
+final class CaptionTap: @unchecked Sendable {
+    private let worker = DispatchQueue(label: "local.LiveCaptions.setup")
+    private let capture = Capture()
+
+    func open(_ source: AudioSource, level: @escaping @Sendable (Float) -> Void) async throws -> AsyncStream<AVAudioPCMBuffer> {
+        try await withCheckedThrowingContinuation { continuation in
+            worker.async { [self] in
+                continuation.resume(with: Result { try capture.stream(source, level: level) })
+            }
+        }
+    }
+
+    func close() {
+        worker.async { [self] in try? capture.stop() }
+    }
 }

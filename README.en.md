@@ -74,6 +74,8 @@ open "$HOME/Desktop/LiveCaptions.app"
 
 For Claude Desktop and other players, select **Audio Source → All Mac Audio**. You can start captions before playback. Core Audio taps the output directly without using the microphone. Pause other audio to avoid mixing voices. Protected content may be silent.
 
+The live meter distinguishes missing audio, silent buffers and sound. If no audio callback arrives within 10 seconds, check the system audio recording permission and select **Retry capture**. Apple mode translates final phrases in order and keeps only the latest draft. Speech and translation times estimate the delay from the end of each speech segment to final recognition and delivery of the translation. P95 uses the last 100 translations, or recognition results in original-only mode. Dropped audio can skew the estimate.
+
 If a translation language pack is missing, the app jumps directly to System Settings → General → Language & Region → Translation Languages. Return to the app after the download finishes and start captions again.
 
 ## Engines

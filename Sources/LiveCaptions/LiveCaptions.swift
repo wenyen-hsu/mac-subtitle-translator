@@ -174,7 +174,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         engine = selected
         if engine == .downloaded && !installed { showControls() }
     }
-    private let captionTap = Capture()
+    private var captionTap: CaptionTap?
+    private var watchdog: Task<Void, Never>?
+    @Published var audioPeak: Float?
+    @Published var timing = CaptionTiming()
+    @Published var retryAvailable = false
     private lazy var panel = CaptionPanel()
     @Published private(set) var subtitles: Task<Void, Never>?
     private var hideTimer: Task<Void, Never>?
@@ -205,38 +209,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
             showControls()
             return
         }
-        let pipeline = CaptionPipeline(
-            source: options.source.rawValue,
-            target: options.translationTarget,
-            showOriginal: options.mode != .translated || options.translationTarget == nil
-        )
-        do {
-            let stream = try captionTap.stream(recorder.audioSource)
-            panel.ignoresMouseEvents = passThrough
-            recorder.message = tr("即時字幕 · ", "Live Captions · ") + recorder.audioSource.title
-            display(useModels ? tr("載入本機模型…", "Loading on-device models…") : tr("準備 Apple 語音辨識…", "Preparing Apple speech recognition…"), "")
-            subtitles = Task { [weak self] in
-                do {
-                    let render: CaptionPipeline.Render = { [weak self] original, translated in
-                        guard !Task.isCancelled else { return }
-                        guard let self, self.subtitles != nil else { return }
-                        self.display(original, translated)
+        let tap = CaptionTap()
+        let source = recorder.audioSource
+        captionTap = tap
+        audioPeak = nil
+        timing = CaptionTiming()
+        retryAvailable = false
+        panel.ignoresMouseEvents = passThrough
+        recorder.message = tr("啟動音訊擷取…", "Starting capture…")
+        watchdog = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            guard let self, self.captionTap === tap else { return }
+            self.stopCaptions()
+            self.retryAvailable = true
+            self.report(CaptureError(tr("收音逾時，請檢查系統音訊錄製權限後重試", "Capture timed out. Check system audio permissions and retry.")))
+        }
+        subtitles = Task { [weak self, tap] in
+            guard let self else { return }
+            do {
+                let stream = try await tap.open(source) { [weak self, weak tap] peak in
+                    Task { @MainActor in
+                        guard let self, let tap, self.captionTap === tap else { return }
+                        self.audioPeak = peak
+                        self.watchdog?.cancel()
+                        self.watchdog = nil
                     }
-                    if useModels {
-                        try await DownloadedModels.run(stream, options: selection, render: render)
-                    } else {
-                        try await pipeline.run(stream, render: render)
-                    }
-                    guard !Task.isCancelled else { return }
-                    self?.stopCaptions()
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    self?.stopCaptions()
-                    self?.report(error)
                 }
+                try Task.checkCancellation()
+                self.recorder.message = useModels ? tr("載入本機模型…", "Loading on-device models…") : tr("準備 Apple 語音辨識…", "Preparing speech recognition…")
+                self.display(self.recorder.message, "")
+                let render: CaptionPipeline.Render = { [weak self] original, translated in
+                    guard let self, self.captionTap === tap, !Task.isCancelled else { return }
+                    self.recorder.message = source.title + tr(" · 辨識中", " · Listening")
+                    self.display(original, translated)
+                }
+                if useModels {
+                    try await DownloadedModels.run(stream, options: selection, render: render)
+                } else {
+                    let pipeline = CaptionPipeline(
+                        source: selection.source.rawValue, target: selection.translationTarget,
+                        showOriginal: selection.mode != .translated || selection.translationTarget == nil,
+                        onTiming: { [weak self] timing in
+                            if self?.captionTap === tap { self?.timing = timing }
+                        })
+                    try await pipeline.run(stream, render: render)
+                }
+                if self.captionTap === tap { self.stopCaptions() }
+            } catch {
+                guard self.captionTap === tap else { return }
+                self.stopCaptions()
+                self.retryAvailable = true
+                self.report(error)
             }
-            if let button = item?.button { updateIcon(button) }
-        } catch { report(error) }
+        }
+        if let button = item?.button { updateIcon(button) }
     }
 
     private func report(_ error: Error) {
@@ -251,7 +277,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         hideTimer?.cancel()
         panel.orderOut(nil)
         recorder.message = tr("字幕已停止", "Captions stopped")
-        do { try captionTap.stop() } catch { report(error) }
+        watchdog?.cancel()
+        watchdog = nil
+        captionTap?.close()
+        captionTap = nil
+        audioPeak = nil
         if let button = item?.button { updateIcon(button) }
     }
 

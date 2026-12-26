@@ -1,6 +1,6 @@
 import Foundation
 
-public enum Browser: String, CaseIterable {
+public enum Browser: String, CaseIterable, Sendable {
     case chrome = "Google Chrome"
     case safari = "Safari"
 
@@ -17,7 +17,7 @@ public enum Browser: String, CaseIterable {
     }
 }
 
-public enum AudioSource: CaseIterable, Hashable {
+public enum AudioSource: CaseIterable, Hashable, Sendable {
     case browser(Browser)
     case system
 
