@@ -1,5 +1,7 @@
+import CaptureCore
 import SwiftUI
 import Translation
+import Speech
 
 @main
 struct PhoneApp: App {
@@ -12,95 +14,236 @@ struct PhoneApp: App {
 struct Home: View {
     @ObservedObject var session: Session
     @ObservedObject var video: CaptionVideo
-    @State private var preparation: TranslationSession.Configuration?
-    @State private var resources = ""
+    @State private var language = UILanguage.current
+    @AppStorage("phone.source") private var source = CaptionLanguage.english
+    @AppStorage("phone.target") private var target = CaptionLanguage.chinese
+    @AppStorage("phone.originalOnly") private var originalOnly = false
+    @State private var preparing = false
+    @State private var readyPair: String?
+    private var pair: String { source.rawValue + "/" + (options.translationTarget ?? "") }
+
+    private var options: CaptionOptions {
+        var choice = CaptionOptions()
+        choice.source = source
+        choice.target = target
+        choice.mode = originalOnly ? .original : .both
+        return choice
+    }
+
+    private func languagePicker(_ title: String, _ selection: Binding<CaptionLanguage>, _ languages: [CaptionLanguage]) -> some View {
+        LabeledContent(title) {
+            Picker(title, selection: selection) {
+                ForEach(languages, id: \.self) { Text($0.title).tag($0) }
+            }.labelsHidden()
+        }
+    }
+
+    private var interfaceSelection: Binding<UILanguage> {
+        Binding(get: { language }, set: { value in
+            UILanguage.current = value
+            language = value
+            session.status = tr("準備就緒", "Ready")
+            video.refreshLanguage()
+        })
+    }
+
+    private var languageControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LabeledContent(tr("介面語言", "Interface")) {
+                Picker(tr("介面語言", "Interface"), selection: interfaceSelection) {
+                    ForEach(UILanguage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden()
+            }
+            languagePicker(tr("影片原文", "Spoken language"), $source, CaptionLanguage.sources(for: .apple))
+            Toggle(tr("只顯示原文", "Original only"), isOn: $originalOnly)
+            if !originalOnly {
+                languagePicker(tr("字幕語言", "Translate to"), $target, CaptionLanguage.allCases)
+                if source == target {
+                    Text(tr("語言相同，只顯示原文。", "Matching languages show only the original.")).font(.footnote)
+                }
+            }
+        }
+        .pickerStyle(.menu)
+        .disabled(session.active || preparing)
+        .onChange(of: options.translationTarget, initial: true) { _, value in
+            if value == nil { video.compact = false }
+        }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    languageControls
+                    if !session.active {
+                        LanguageResources(options: options, preparing: $preparing, readyPair: $readyPair, pair: pair)
+                            .id(language.rawValue + pair)
+                    }
                     Label(session.status, systemImage: session.active ? "waveform" : "captions.bubble")
                         .font(.headline).foregroundStyle(.teal)
                     SubtitlePreview(video: video).aspectRatio(video.compact ? 960.0 / 180 : 2.4, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 18))
                         .accessibilityLabel(session.original + session.translated)
+                    Button {
+                        if session.active { session.stop() } else { session.start(options) }
+                    } label: {
+                        Label(session.active ? tr("停止擷取", "Stop Capture") : tr("開始擷取", "Start Capture"), systemImage: session.active ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
+                    }.buttonStyle(.borderedProminent).controlSize(.large).tint(session.active ? .red : .teal).disabled(!session.active && (preparing || readyPair != pair))
+                    Button { video.toggle() } label: {
+                        Label(video.floating ? tr("關閉子母畫面", "Close Picture in Picture") : tr("開啟子母畫面", "Start Picture in Picture"), systemImage: "pip").frame(maxWidth: .infinity)
+                    }.buttonStyle(.bordered).controlSize(.large).disabled(!session.active)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Text("字幕大小")
-                            Picker("字幕大小", selection: $video.fontSize) {
-                                Text("小").tag(-1)
-                                Text("標準").tag(0)
-                                Text("大").tag(1)
+                            Text(tr("字幕大小", "Text size"))
+                            Picker(tr("字幕大小", "Text size"), selection: $video.fontSize) {
+                                Text(tr("小", "Small")).tag(-1)
+                                Text(tr("標準", "Default")).tag(0)
+                                Text(tr("大", "Large")).tag(1)
                             }.pickerStyle(.segmented)
                         }
                         HStack {
-                            Text("字幕背景")
-                            Picker("字幕背景", selection: $video.darkBackground) {
-                                Text("霧面玻璃").tag(false)
-                                Text("深色").tag(true)
+                            Text(tr("字幕背景", "Background"))
+                            Picker(tr("字幕背景", "Background"), selection: $video.darkBackground) {
+                                Text(tr("霧面玻璃", "Frosted")).tag(false)
+                                Text(tr("深色", "Dark")).tag(true)
                             }.pickerStyle(.segmented)
                         }
-                        Toggle("只顯示繁中（窄版）", isOn: $video.compact)
-                            .disabled(!session.translate || session.active)
-                        Toggle("關閉浮窗後繼續辨識", isOn: $video.keepListening)
-                        Text(video.keepListening ? "請回到 App 按停止擷取。" : "關閉浮窗或系統結束浮窗時會停止擷取。")
+                        Toggle(tr("只顯示譯文（窄版）", "Translation only (compact)"), isOn: $video.compact)
+                            .disabled(options.translationTarget == nil || session.active)
+                        Toggle(tr("關閉浮窗後繼續辨識", "Keep listening after closing PiP"), isOn: $video.keepListening)
+                        Text(video.keepListening ? tr("請回到 App 按停止擷取。", "Return to the app and tap Stop Capture to finish.") : tr("關閉浮窗或系統結束浮窗時會停止擷取。", "Capture stops when you or the system close PiP."))
                             .font(.footnote).foregroundStyle(.secondary)
-                        Text("子母畫面可用兩指縮放、拖至角落。霧面效果不會透出底下的影片。")
+                        Text(tr("子母畫面可用兩指縮放、拖至角落。霧面效果不會透出底下的影片。", "Pinch to resize PiP or drag it to a corner. The frosted background is opaque."))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     HStack {
-                        metric("收到音訊", session.received)
-                        metric("有聲片段", session.audible)
+                        metric(tr("收到音訊", "Audio received"), session.received)
+                        metric(tr("有聲片段", "Audible"), session.audible)
                     }
                     HStack {
-                        metric("英文定稿", session.timing.recognition)
-                        metric("繁中定稿", session.timing.translation)
-                        metric("近期 P95", session.timing.p95)
+                        metric(tr("原文定稿", "Original"), session.timing.recognition)
+                        metric(tr("譯文定稿", "Translation"), session.timing.translation)
+                        metric(tr("近期 P95", "Recent P95"), session.timing.p95)
                     }
                     if !session.performance.isEmpty {
                         Text(session.performance).font(.caption.monospacedDigit())
                     }
                     if session.received > 5 && session.audible == 0 {
-                        Text("目前只收到靜音。請確認影片正在播放，或換一段非受保護的影片。")
+                        Text(tr("目前只收到靜音。請確認影片正在播放，或換一段非受保護的影片。", "Only silence detected. Check playback or try an unprotected video."))
                     }
-                    Toggle("英文 → 繁體中文", isOn: $session.translate).disabled(session.active)
-                    .onChange(of: session.translate) { _, enabled in
-                        if !enabled { video.compact = false }
-                    }
-                    if session.translate && !session.active {
-                        Button("準備翻譯語言包") {
-                            resources = "正在檢查語言包…"
-                            preparation = .init(source: .init(identifier: "en"), target: .init(identifier: "zh-Hant"))
-                        }.disabled(preparation != nil)
-                        if !resources.isEmpty { Text(resources).font(.footnote) }
-                    }
-                    Button {
-                        if session.active { session.stop() } else { session.start() }
-                    } label: {
-                        Label(session.active ? "停止擷取" : "開始擷取", systemImage: session.active ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent).controlSize(.large).tint(session.active ? .red : .teal)
-                    Button { video.toggle() } label: {
-                        Label(video.floating ? "關閉子母畫面" : "開啟子母畫面", systemImage: "pip").frame(maxWidth: .infinity)
-                    }.buttonStyle(.bordered).controlSize(.large).disabled(!session.active)
                     if !video.message.isEmpty { Text(video.message).foregroundStyle(.orange) }
-                    Text("選擇分享整個螢幕，接著切到 YouTube 播放英文影片。擷取期間會處理其他 App 的音訊。僅在本機辨識，不儲存影音。測試完請停止擷取。")
+                    Text(tr("選擇分享整個螢幕，接著切到 YouTube 播放所選語言的影片。擷取期間會處理其他 App 的音訊。僅在本機辨識，不儲存影音。測試完請停止擷取。", "Share the entire screen and play a video in the selected language. Audio from other apps may be included. Processing stays on device. Stop capture when finished."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
             }.navigationTitle("LiveCaptions")
-        }
-        .translationTask(preparation) { translator in
-            do {
-                try await translator.prepareTranslation()
-                resources = "英文與繁體中文翻譯已就緒"
-            } catch { resources = error.localizedDescription }
-            preparation = nil
         }
     }
 
     private func metric(_ title: String, _ value: Double?) -> some View {
         VStack(spacing: 6) {
-            Text(value.map { String(format: "%.1f 秒", $0) } ?? "—").font(.headline.monospacedDigit())
+            Text(value.map { String(format: tr("%.1f 秒", "%.1f s"), $0) } ?? "—").font(.headline.monospacedDigit())
             Text(title).font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity).padding(.vertical, 12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+private struct LanguageResources: View {
+    let options: CaptionOptions
+    @Binding var preparing: Bool
+    @Binding var readyPair: String?
+    let pair: String
+    @State private var preparation: TranslationSession.Configuration?
+    @State private var status = tr("檢查語言包…", "Checking languages…")
+    @State private var needsDownload = false
+    @State private var failure = ""
+    @Environment(\.scenePhase) private var phase
+    @State private var refresh = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(status).font(.footnote).foregroundStyle(.secondary)
+            if !failure.isEmpty { Text(failure).font(.footnote).foregroundStyle(.orange) }
+            if needsDownload || !failure.isEmpty {
+                Button(tr("下載語言包", "Download languages")) {
+                    preparing = true
+                    Task { await check(download: true) }
+                }.disabled(preparing)
+            }
+        }
+        .task(id: refresh) { await check(download: false) }
+        .onChange(of: phase) { _, value in
+            if value == .active && !preparing { refresh += 1 }
+        }
+        .translationTask(preparation) { translator in
+            do {
+                try await translator.prepareTranslation()
+                await check(download: false)
+                preparation = nil
+            } catch {
+                preparation = nil
+                failure = error.localizedDescription
+            }
+            preparing = false
+        }
+    }
+
+    private func check(download: Bool) async {
+        guard !Task.isCancelled else { return }
+        readyPair = nil
+        failure = ""
+        needsDownload = false
+        defer { if download && preparation == nil { preparing = false } }
+        let source = Locale(identifier: options.source.rawValue)
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: source) else {
+            status = tr("此裝置不支援所選語音，請換一種原文語言。", "Choose another spoken language. Recognition is unavailable on this device for this language.")
+            return
+        }
+        guard !Task.isCancelled else { return }
+        let speech = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+        let speechStatus = await AssetInventory.status(forModules: [speech])
+        guard !Task.isCancelled else { return }
+        guard speechStatus != .unsupported else {
+            status = tr("請換一種支援語音辨識的語言。", "Select a supported spoken language.")
+            return
+        }
+        var speechInstalled = speechStatus == .installed
+        if download && !speechInstalled {
+            status = tr("下載語音辨識資源…", "Downloading speech recognition…")
+            do {
+                if let request = try await AssetInventory.assetInstallationRequest(supporting: [speech]) {
+                    try await request.downloadAndInstall()
+                }
+                speechInstalled = await AssetInventory.status(forModules: [speech]) == .installed
+            } catch {
+                status = tr("語音資源尚未安裝", "Speech resources not installed")
+                failure = error.localizedDescription
+                return
+            }
+        }
+        guard !Task.isCancelled else { return }
+        status = speechInstalled ? tr("語音已安裝", "Speech installed") : tr("語音待下載", "Speech download needed")
+        if let target = options.translationTarget {
+            let from = Locale.Language(identifier: options.source.rawValue)
+            let to = Locale.Language(identifier: target)
+            let availability = await LanguageAvailability().status(from: from, to: to)
+            guard !Task.isCancelled else { return }
+            switch availability {
+            case .installed:
+                status += tr(" · 翻譯已安裝", " · Translation installed")
+            case .supported:
+                status += tr(" · 翻譯待下載", " · Translation download needed")
+                needsDownload = true
+                if download && speechInstalled {
+                    status = tr("準備翻譯語言包…", "Preparing translation languages…")
+                    preparation = .init(source: from, target: to)
+                }
+                return
+            default:
+                status += tr(" · 不支援此語言組合，請更換字幕語言或只顯示原文。", " · Unsupported pair. Change the target or select original only.")
+                return
+            }
+        }
+        needsDownload = !speechInstalled
+        if speechInstalled { readyPair = pair }
     }
 }

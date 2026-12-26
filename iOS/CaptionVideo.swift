@@ -1,3 +1,4 @@
+import CaptureCore
 import AVKit
 import SwiftUI
 
@@ -34,7 +35,7 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
     @Published var keepListening = UserDefaults.standard.bool(forKey: "keepListening") {
         didSet { UserDefaults.standard.set(keepListening, forKey: "keepListening") }
     }
-    private var latest = ("LiveCaptions", "等待影片播放")
+    private var latest = ("LiveCaptions", tr("等待影片播放", "Waiting for playback"))
     @Published var fontSize = UserDefaults.standard.integer(forKey: "captionFontSize") {
         didSet {
             UserDefaults.standard.set(fontSize, forKey: "captionFontSize")
@@ -52,13 +53,22 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
         super.init()
         draw(latest.0, latest.1)
         guard AVPictureInPictureController.isPictureInPictureSupported() else {
-            message = "裝置不支援子母畫面"
+            message = tr("裝置不支援子母畫面", "Picture in Picture is unavailable on this device.")
             return
         }
         let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: preview.display, playbackDelegate: self)
         controller = AVPictureInPictureController(contentSource: source)
         controller?.delegate = self
         controller?.requiresLinearPlayback = true
+    }
+
+    func refreshLanguage() {
+        message = controller == nil ? tr("裝置不支援子母畫面", "Picture in Picture is unavailable on this device.") : ""
+        if latest.0 == "LiveCaptions" || latest.1.isEmpty && latest.0.hasSuffix("…") {
+            draw("LiveCaptions", tr("等待影片播放", "Waiting for playback"))
+        } else {
+            draw(latest.0, latest.1)
+        }
     }
 
     func toggle() {
@@ -69,7 +79,7 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
             try audio.setCategory(.playback, mode: .moviePlayback, options: .mixWithOthers)
             try audio.setActive(true)
             guard controller.isPictureInPicturePossible else {
-                message = "子母畫面尚未就緒，請稍後再試"
+                message = tr("子母畫面尚未就緒，請稍後再試", "Picture in Picture is not ready. Try again shortly.")
                 releaseAudio()
                 return
             }
@@ -167,7 +177,7 @@ final class CaptionVideo: NSObject, ObservableObject, @preconcurrency AVPictureI
                 visible.draw(in: CGRect(x: 28, y: center - ceil(rect.height) / 2, width: 904, height: 180), withAttributes: attributes)
             }
             if compact {
-                line(translation.isEmpty ? "等待繁中翻譯…" : translation, center: 90, size: 58, color: .systemYellow)
+                line(translation.isEmpty ? tr("等待譯文…", "Waiting for translation…") : translation, center: 90, size: 58, color: .systemYellow)
             } else {
                 line(original, center: translation.isEmpty ? 200 : 105, size: 47, color: .white)
                 line(translation, center: 295, size: 58, color: .systemYellow)

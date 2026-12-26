@@ -6,7 +6,7 @@ import CaptureCore
 struct CaptureError: LocalizedError {
     let errorDescription: String?
     init(_ message: String, settings: SystemSettingsPane? = nil) {
-        errorDescription = settings == .translationLanguages ? "請先下載英語與繁體中文翻譯資源，或切換成只顯示原文。" : message
+        errorDescription = settings == .translationLanguages ? tr("請先下載所選翻譯語言包，或開啟只顯示原文。", "Download the selected translation languages or enable original only.") : message
     }
 }
 
@@ -43,15 +43,22 @@ final class AudioSink: NSObject, SCStreamOutput {
 
 @MainActor
 final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver, SCStreamDelegate {
-    @Published var status = "準備就緒"
+    @Published var status = tr("準備就緒", "Ready")
     @Published var active = false
-    @Published var translate = true
+    private var options = CaptionOptions()
     @Published var original = ""
     @Published var translated = ""
     @Published var received = 0.0
     @Published var audible = 0.0
     @Published var timing = CaptionTiming()
-    @Published var performance = ""
+    @Published private var reading: (elapsed: Double, change: String, heat: Int, rate: Double)?
+    var performance: String {
+        guard let reading else { return "" }
+        let labels = UILanguage.current == .zh ? ["正常", "微熱", "高溫", "過熱"] : ["Normal", "Fair", "Serious", "Critical"]
+        return String(format: tr("%.0f 秒 · 電量 %@ · 熱狀態 %@（最高 %@）· %.2f 畫格/秒",
+                                 "%.0fs · Battery %@ · Thermal %@ (peak %@) · %.2f fps"),
+                      reading.elapsed, reading.change, labels[min(reading.heat, 3)], labels[min(worstHeat, 3)], reading.rate)
+    }
     private var initialBattery: Float = -1
     private var initialFrames = 0
     private var startedAt = 0.0
@@ -65,9 +72,8 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
         let change = initialBattery >= 0 && battery >= 0 ? String(format: "%+.0f%%", (battery - initialBattery) * 100) : "—"
         let heat = ProcessInfo.processInfo.thermalState.rawValue
         worstHeat = max(worstHeat, heat)
-        let labels = ["正常", "微熱", "高溫", "過熱"]
         let rate = Double(video.frames - initialFrames) / elapsed
-        performance = String(format: "%.0f 秒 · 電量 %@ · 熱狀態 %@（最高 %@）· %.2f 畫格/秒", elapsed, change, labels[min(heat, 3)], labels[min(worstHeat, 3)], rate)
+        reading = (elapsed, change, heat, rate)
     }
     let video = CaptionVideo()
     private var stream: SCStream?
@@ -82,15 +88,16 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
         video.onDismiss = { [weak self] in
             guard let self, self.active else { return }
             if self.video.keepListening {
-                self.status = "浮窗已關閉，仍在擷取"
+                self.status = tr("浮窗已關閉，仍在擷取", "PiP closed. Capture continues.")
             } else {
-                self.stop("浮窗已關閉，已停止擷取")
+                self.stop(tr("浮窗已關閉，已停止擷取", "PiP closed. Capture stopped."))
             }
         }
     }
 
-    func start() {
+    func start(_ selection: CaptionOptions) {
         guard !active else { return }
+        options = selection
         var config = SCContentSharingPickerConfiguration()
         config.showsMicrophoneControl = false
         config.showsCameraControl = false
@@ -101,13 +108,13 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
         received = 0
         audible = 0
         timing = CaptionTiming()
-        performance = ""
+        reading = nil
         nextReading = 0
         worstHeat = 0
-        if !translate { video.compact = false }
+        if options.translationTarget == nil { video.compact = false }
         original = ""
         translated = ""
-        status = "請選擇整個螢幕"
+        status = tr("請選擇整個螢幕", "Select Entire Screen")
         video.draw(status, "")
         picker.present()
     }
@@ -121,7 +128,7 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
     }
 
     nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
-        Task { @MainActor in if waiting { stop("已取消擷取") } }
+        Task { @MainActor in if waiting { stop(tr("已取消擷取", "Capture canceled")) } }
     }
 
     nonisolated func contentSharingPickerStartDidFailWithError(_ error: Error) {
@@ -161,8 +168,8 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
             initialBattery = UIDevice.current.batteryLevel
             initialFrames = video.frames
             startedAt = ProcessInfo.processInfo.systemUptime
-            status = "準備辨識英文…"
-            let pipeline = CaptionPipeline(source: "en-US", target: translate ? "zh-Hant" : nil,
+            status = tr("準備辨識…", "Preparing recognition…") + " " + options.source.title
+            let pipeline = CaptionPipeline(source: options.source.rawValue, target: options.translationTarget,
                                            showOriginal: !video.compact, onTiming: { [weak self] sample in
                 if self?.stream === capture { self?.timing = sample }
             })
@@ -173,13 +180,13 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
                         if text.hasSuffix("…") && self.original.isEmpty {
                             self.status = text
                         } else {
-                            self.status = "辨識中"
+                            self.status = tr("辨識中", "Transcribing")
                             self.original = text
                             self.translated = translation
                         }
                         self.video.draw(text, translation)
                     }
-                    if self?.stream === capture { self?.stop("辨識已結束") }
+                    if self?.stream === capture { self?.stop(tr("辨識已結束", "Transcription ended")) }
                 } catch {
                     if self?.stream === capture { self?.stop(error.localizedDescription) }
                 }
@@ -187,7 +194,7 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
         } catch { if stream === capture { stop(error.localizedDescription) } }
     }
 
-    func stop(_ message: String = "已停止，保留最後一段字幕") {
+    func stop(_ message: String = tr("已停止，保留最後一段字幕", "Stopped. Last caption retained.")) {
         waiting = false
         if startedAt > 0 {
             updatePerformance()
