@@ -2,11 +2,11 @@
 
 **Language / 語言：** [English](README.en.md) | **繁體中文**
 
-LiveCaptions 是一款 macOS 即時字幕與翻譯 App。它會擷取 Chrome 或 Safari 正在播放的聲音，辨識語音後把原文與譯文顯示在可拖曳、可設定滑鼠穿透的浮動字幕面板上。
+LiveCaptions 是一款 macOS 即時字幕與翻譯 App。它會擷取整台 Mac 或指定瀏覽器正在播放的聲音，辨識語音後把原文與譯文顯示在可拖曳、可設定滑鼠穿透的浮動字幕面板上。
 
 ## 主要功能
 
-- 擷取單一瀏覽器的播放音訊，不需要虛擬音訊驅動程式
+- 擷取整台 Mac 的播放音訊，或單獨選取 Chrome、Safari，不需要虛擬音訊驅動程式
 - 浮動即時字幕面板，可顯示雙語、只顯示原文或只顯示譯文
 - 兩種引擎：
   - **Apple 內建**：SpeechTranscriber + Apple Translation
@@ -25,7 +25,7 @@ LiveCaptions 是一款 macOS 即時字幕與翻譯 App。它會擷取 Chrome 或
 - macOS 26.0 或更新版本；目前已在 macOS 27.2.1 驗證
 - Apple Silicon Mac（本機離線模型需要 MLX；建議 16 GB 以上記憶體）
 - Swift 6 / Xcode 26 或更新版本；目前已在 Xcode 27.3 驗證
-- Chrome 或 Safari
+- 可播放聲音的 App，例如 Claude Desktop、QuickTime、Chrome 或 Safari
 - 只有使用本機離線模型時需要安裝 [`uv`](https://github.com/astral-sh/uv)：
 
 ```bash
@@ -33,6 +33,8 @@ brew install uv
 ```
 
 ## 下載安裝
+
+**Mac v1.3.0** 支援整台 Mac 收音、音量指示、啟動重試和定稿延遲統計。[更新內容](https://github.com/wenyen-hsu/mac-subtitle-translator/releases/tag/v1.3.0)
 
 不想自己編譯的話，可以直接下載建好的 App：
 
@@ -66,11 +68,15 @@ open "$HOME/Desktop/LiveCaptions.app"
 
 ## 第一次使用
 
-1. 在 Chrome 或 Safari 播放一段有聲影片。
+1. 在任一 App 播放有聲影片。
 2. 開啟 LiveCaptions。
-3. 在控制視窗選擇瀏覽器、原文語言、字幕語言與顯示模式。
+3. 在控制視窗選擇音訊來源、原文語言、字幕語言與顯示模式。
 4. 第一次錄音或開始字幕時，macOS 可能要求「螢幕與系統音訊錄製」權限。App 會直接打開對應設定頁；也可以使用控制視窗中的「音訊錄製權限」。
 5. 按「開始即時字幕」。
+
+使用 Claude Desktop 或其他播放器時，請選 **音訊來源 → 整台 Mac 音訊**。可以先啟動字幕再播放。Core Audio 直接擷取播放音訊，無需麥克風。請暫停其他播放來源以免混音。受保護的內容可能無聲。
+
+開始即時字幕後，音量條會區分尚未收到音訊、靜音與有聲。啟動 10 秒仍沒有音訊回呼時，可檢查系統音訊錄製權限後按「重試收音」。Apple 模式會依序翻譯定稿，同一句暫稿只保留最新內容。辨識與翻譯秒數從語音區段結尾估算到定稿及送出譯文，略過開始播放前的等待。P95 取最近最多 100 句的翻譯延遲，關閉翻譯時使用辨識延遲。音訊中斷或丟幀會影響估算。
 
 如果翻譯語言包尚未下載，App 會直接跳到「語言與地區 → 翻譯語言」下載頁。下載完成後回到 App 重新開始即可。
 
@@ -144,7 +150,7 @@ English、繁體中文、简体中文、日本語、한국어、Français、Deut
 如果錄音接近靜音，請確認：
 
 - 影片確實有聲音且未暫停
-- 選擇的瀏覽器正確
+- 音訊來源正確。使用 Claude Desktop 等其他 App 時，請選「整台 Mac 音訊」
 - 已允許系統音訊錄製權限
 - 內容不是受 DRM 或其他保護機制限制的音訊
 
@@ -192,7 +198,7 @@ Tests/CaptureCoreTests/    Swift Testing 測試
 
 ## 隱私
 
-- 音訊只從使用者選擇的瀏覽器程序擷取。
+- 預設只擷取 Chrome。「整台 Mac 音訊」會混合所有可擷取的播放聲音，包含其他 App 和通知。
 - 錄音診斷檔只存放在本機 Application Support。
 - 本機離線模型下載完成後，語音辨識與翻譯不需要送到外部服務。
 - Apple 內建引擎使用系統 framework；翻譯是否使用裝置端處理，取決於 macOS 的翻譯隱私與語言包設定。

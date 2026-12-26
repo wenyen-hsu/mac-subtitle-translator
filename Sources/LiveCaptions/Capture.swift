@@ -88,9 +88,10 @@ final class Capture {
 
     typealias Receiver = @Sendable (UnsafePointer<AudioBufferList>) -> Void
 
-    func stream(_ browser: Browser) throws -> AsyncStream<AVAudioPCMBuffer> {
+    func stream(_ source: AudioSource, level: @escaping @Sendable (Float) -> Void = { _ in }) throws -> AsyncStream<AVAudioPCMBuffer> {
         let (stream, continuation) = AsyncStream<AVAudioPCMBuffer>.makeStream(bufferingPolicy: .bufferingNewest(100))
-        try startTap(browser) { format in
+        let meter = PeakMeter(report: level)
+        try startTap(source) { format in
             let stride = format.mBytesPerFrame
             guard let pcm = AVAudioFormat(streamDescription: &format) else { throw CaptureError(tr("無法讀取 PCM 格式", "Cannot read PCM format")) }
             return { input in
@@ -107,17 +108,27 @@ final class Capture {
                           source[i].mDataByteSize == dest[i].mDataByteSize else { return }
                     to.copyMemory(from: from, byteCount: Int(source[i].mDataByteSize))
                 }
+                meter.sample(buffer)
                 continuation.yield(buffer)
             }
         }
         return stream
     }
 
-    private func startTap(_ browser: Browser, prepare: (inout AudioStreamBasicDescription) throws -> Receiver) throws {
+    private func startTap(_ source: AudioSource, prepare: (inout AudioStreamBasicDescription) throws -> Receiver) throws {
         guard tap == 0 else { throw CaptureError(tr("正在錄音", "Capture is already active")) }
-        let ids = try playingProcesses().filter { browser.accepts($0.value, playing: true) }.map { $0.key }
-        guard !ids.isEmpty else { throw CaptureError(tr("請先在 \(browser.rawValue) 播放有聲影片", "Play a video with sound in \(browser.rawValue) first")) }
-        let description = CATapDescription(stereoMixdownOfProcesses: ids)
+        let description: CATapDescription
+        switch source {
+        case .system:
+            // Include apps that start playing after capture begins.
+            description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        case .browser(let browser):
+            let ids = try playingProcesses().filter { browser.accepts($0.value, playing: true) }.map { $0.key }
+            guard !ids.isEmpty else {
+                throw CaptureError(tr("請先在 \(browser.rawValue) 播放有聲影片", "Play a video with sound in \(browser.rawValue) first"))
+            }
+            description = CATapDescription(stereoMixdownOfProcesses: ids)
+        }
         description.isPrivate = true
         description.muteBehavior = .unmuted
         description.name = "LiveCaptions"
@@ -148,8 +159,8 @@ final class Capture {
         }
     }
 
-    func start(_ browser: Browser, url: URL) throws {
-        try startTap(browser) { format in
+    func start(_ source: AudioSource, url: URL) throws {
+        try startTap(source) { format in
             var disk = format
             disk.mFormatFlags &= ~kAudioFormatFlagIsNonInterleaved
             if format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 {
@@ -193,4 +204,47 @@ final class Capture {
     }
 
     deinit { try? stop() }
+}
+
+// Accessed only on the serial IO queue. Limit UI notifications to four per second.
+private final class PeakMeter: @unchecked Sendable {
+    private let report: @Sendable (Float) -> Void
+    private var elapsed = 0.0
+    private var peak: Float = 0
+
+    init(report: @escaping @Sendable (Float) -> Void) { self.report = report }
+
+    func sample(_ buffer: AVAudioPCMBuffer) {
+        if let channels = buffer.floatChannelData {
+            for channel in 0..<Int(buffer.format.channelCount) {
+                for frame in stride(from: 0, to: Int(buffer.frameLength), by: 8) {
+                    peak = max(peak, abs(channels[channel][frame * buffer.stride]))
+                }
+            }
+        }
+        elapsed += Double(buffer.frameLength) / buffer.format.sampleRate
+        if elapsed >= 0.25 {
+            report(peak)
+            peak = 0
+            elapsed = 0
+        }
+    }
+}
+
+/// Each attempt owns a tap and serializes teardown behind any pending HAL call.
+final class CaptionTap: @unchecked Sendable {
+    private let worker = DispatchQueue(label: "local.LiveCaptions.setup")
+    private let capture = Capture()
+
+    func open(_ source: AudioSource, level: @escaping @Sendable (Float) -> Void) async throws -> AsyncStream<AVAudioPCMBuffer> {
+        try await withCheckedThrowingContinuation { continuation in
+            worker.async { [self] in
+                continuation.resume(with: Result { try capture.stream(source, level: level) })
+            }
+        }
+    }
+
+    func close() {
+        worker.async { [self] in try? capture.stop() }
+    }
 }

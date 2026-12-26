@@ -109,3 +109,32 @@ import CaptureCore
     #expect(tr("雙語", "Bilingual") == "雙語")
     #expect(defaults.string(forKey: UILanguage.key) == "繁體中文")
 }
+
+@Test @MainActor func finalizedPhrasesSurviveNewDrafts() {
+    let queue = TranslationQueue()
+    for value in ["Wait", "Wait", "Next"] {
+        queue.submit(value, final: false, audioEnd: 1, now: 2)
+        queue.submit(value, final: true, audioEnd: 1, now: 2)
+    }
+    queue.submit("a", final: false, audioEnd: 2, now: 3)
+    queue.submit("a revision", final: false, audioEnd: 3, now: 4)
+    #expect(queue.next()?.text == "Wait")
+    #expect(queue.next()?.id == 1)
+    #expect(queue.next()?.text == "Next")
+    #expect(queue.next()?.text == "a revision")
+    #expect(queue.next() == nil)
+}
+
+@Test func timingUsesAudioEndAndRollingPercentile() {
+    var timing = CaptionTiming()
+    timing.record(audioEnd: .nan, recognizedAt: 10, translatedAt: nil)
+    #expect(timing.p95 == nil)
+    for delay in 1...101 {
+        timing.record(audioEnd: 10, recognizedAt: 10.5, translatedAt: 10 + Double(delay))
+    }
+    #expect(timing.recognition == 0.5)
+    #expect(timing.translation == 101)
+    #expect(timing.p95 == 96)
+    timing.record(audioEnd: 20, recognizedAt: 21, translatedAt: nil)
+    #expect(timing.translation == nil)
+}

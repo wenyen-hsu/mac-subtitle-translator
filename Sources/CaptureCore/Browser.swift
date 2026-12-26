@@ -1,6 +1,6 @@
 import Foundation
 
-public enum Browser: String, CaseIterable {
+public enum Browser: String, CaseIterable, Sendable {
     case chrome = "Google Chrome"
     case safari = "Safari"
 
@@ -13,6 +13,30 @@ public enum Browser: String, CaseIterable {
         case .safari:
             return bundle == "com.apple.Safari" || bundle == "com.apple.Safari.WebContent"
                 || bundle == "com.apple.WebKit.GPU"
+        }
+    }
+}
+
+public enum AudioSource: CaseIterable, Hashable, Sendable {
+    case browser(Browser)
+    case system
+
+    public static let allCases = Browser.allCases.map(AudioSource.browser) + [.system]
+
+    public var title: String {
+        switch self {
+        case .browser(let browser): return browser.rawValue
+        case .system: return tr("整台 Mac 音訊", "All Mac Audio")
+        }
+    }
+
+    public var notice: String? {
+        switch self {
+        case .system:
+            return tr("包含其他 App 與通知的播放聲音。", "Includes playback from other apps and notifications.")
+        case .browser(.safari):
+            return tr("可能同時錄到其他 WebKit App，請先暫停其播放", "May also capture other WebKit apps — pause their playback first")
+        case .browser(.chrome): return nil
         }
     }
 }

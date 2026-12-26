@@ -62,3 +62,10 @@ import CaptureCore
     #expect(SystemSettingsPane.speechRecognition.url.absoluteString ==
         "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_SpeechRecognition")
 }
+
+@Test func systemAudioIsAnExplicitChoice() {
+    #expect(AudioSource.allCases == [.browser(.chrome), .browser(.safari), .system])
+    #expect(AudioSource.system.notice != nil)
+    #expect(AudioSource.browser(.safari).notice != nil)
+    #expect(AudioSource.browser(.chrome).notice == nil)
+}
