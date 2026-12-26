@@ -81,7 +81,7 @@ struct Home: View {
                     }
                     Label(session.status, systemImage: session.active ? "waveform" : "captions.bubble")
                         .font(.headline).foregroundStyle(.teal)
-                    SubtitlePreview(video: video).aspectRatio(video.compact ? 960.0 / 180 : 2.4, contentMode: .fit)
+                    SubtitlePreview(video: video).aspectRatio(video.aspectRatio, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 18))
                         .accessibilityLabel(session.original + session.translated)
                     Button {
@@ -109,6 +109,9 @@ struct Home: View {
                                 Text(tr("深色", "Dark")).tag(true)
                             }.pickerStyle(.segmented)
                         }
+                        Toggle(tr("固定寬版字幕", "Always use wide captions"), isOn: $video.alwaysWide)
+                        Text(tr("預設隨手機轉橫加寬。若浮窗沒有跟著變寬，請在開啟前選固定寬版。", "Captions widen in landscape. If the window stays narrow, enable wide captions before starting PiP."))
+                            .font(.footnote).foregroundStyle(.secondary)
                         Toggle(tr("只顯示譯文（窄版）", "Translation only (compact)"), isOn: $video.compact)
                             .disabled(options.translationTarget == nil || session.active)
                         Toggle(tr("關閉浮窗後繼續辨識", "Keep listening after closing PiP"), isOn: $video.keepListening)
@@ -137,6 +140,19 @@ struct Home: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
             }.navigationTitle("LiveCaptions")
+        }
+        .onGeometryChange(for: Bool.self) { geometry in
+            geometry.size.width > geometry.size.height
+        } action: { landscape in
+            video.setLandscape(landscape)
+        }
+        .onAppear {
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            video.updateOrientation()
+        }
+        .onDisappear { UIDevice.current.endGeneratingDeviceOrientationNotifications() }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            video.updateOrientation()
         }
     }
 
