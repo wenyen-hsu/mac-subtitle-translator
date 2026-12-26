@@ -45,9 +45,9 @@ struct Controls: View {
             Divider()
             Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 14) {
                 GridRow {
-                    Label(tr("瀏覽器", "Browser"), systemImage: "globe")
-                    Picker(tr("瀏覽器", "Browser"), selection: $recorder.browser) {
-                        ForEach(Browser.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    Label(tr("音訊來源", "Audio Source"), systemImage: "speaker.wave.2")
+                    Picker(tr("音訊來源", "Audio Source"), selection: $recorder.audioSource) {
+                        ForEach(AudioSource.allCases, id: \.self) { Text($0.title).tag($0) }
                     }.labelsHidden()
                 }
                 GridRow {
@@ -65,7 +65,7 @@ struct Controls: View {
                     }.labelsHidden()
                 }
             }.disabled(locked)
-            Text(tr("原文會依所選模型顯示可辨識語言；字幕可選所有翻譯語言。",
+            Text(recorder.audioSource.notice ?? tr("原文會依所選模型顯示可辨識語言；字幕可選所有翻譯語言。",
                     "Source languages are limited to what the selected engine can recognize; captions can use any translation language."))
                 .font(.caption).foregroundStyle(.secondary)
             Toggle(tr("滑鼠穿透字幕", "Click-through captions"), isOn: Binding(get: { app.passThrough }, set: { _ in app.togglePassThrough() }))

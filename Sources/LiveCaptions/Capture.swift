@@ -88,9 +88,9 @@ final class Capture {
 
     typealias Receiver = @Sendable (UnsafePointer<AudioBufferList>) -> Void
 
-    func stream(_ browser: Browser) throws -> AsyncStream<AVAudioPCMBuffer> {
+    func stream(_ source: AudioSource) throws -> AsyncStream<AVAudioPCMBuffer> {
         let (stream, continuation) = AsyncStream<AVAudioPCMBuffer>.makeStream(bufferingPolicy: .bufferingNewest(100))
-        try startTap(browser) { format in
+        try startTap(source) { format in
             let stride = format.mBytesPerFrame
             guard let pcm = AVAudioFormat(streamDescription: &format) else { throw CaptureError(tr("無法讀取 PCM 格式", "Cannot read PCM format")) }
             return { input in
@@ -113,11 +113,20 @@ final class Capture {
         return stream
     }
 
-    private func startTap(_ browser: Browser, prepare: (inout AudioStreamBasicDescription) throws -> Receiver) throws {
+    private func startTap(_ source: AudioSource, prepare: (inout AudioStreamBasicDescription) throws -> Receiver) throws {
         guard tap == 0 else { throw CaptureError(tr("正在錄音", "Capture is already active")) }
-        let ids = try playingProcesses().filter { browser.accepts($0.value, playing: true) }.map { $0.key }
-        guard !ids.isEmpty else { throw CaptureError(tr("請先在 \(browser.rawValue) 播放有聲影片", "Play a video with sound in \(browser.rawValue) first")) }
-        let description = CATapDescription(stereoMixdownOfProcesses: ids)
+        let description: CATapDescription
+        switch source {
+        case .system:
+            // Include apps that start playing after capture begins.
+            description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        case .browser(let browser):
+            let ids = try playingProcesses().filter { browser.accepts($0.value, playing: true) }.map { $0.key }
+            guard !ids.isEmpty else {
+                throw CaptureError(tr("請先在 \(browser.rawValue) 播放有聲影片", "Play a video with sound in \(browser.rawValue) first"))
+            }
+            description = CATapDescription(stereoMixdownOfProcesses: ids)
+        }
         description.isPrivate = true
         description.muteBehavior = .unmuted
         description.name = "LiveCaptions"
@@ -148,8 +157,8 @@ final class Capture {
         }
     }
 
-    func start(_ browser: Browser, url: URL) throws {
-        try startTap(browser) { format in
+    func start(_ source: AudioSource, url: URL) throws {
+        try startTap(source) { format in
             var disk = format
             disk.mFormatFlags &= ~kAudioFormatFlagIsNonInterleaved
             if format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 {

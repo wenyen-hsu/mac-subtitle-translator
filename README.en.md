@@ -2,11 +2,11 @@
 
 **Language / 語言：** **English** | [繁體中文](README.md)
 
-LiveCaptions is a macOS live-captioning and translation app. It captures audio playing in Chrome or Safari, transcribes it, and shows the original text and translation in a movable floating caption panel that can optionally ignore mouse events.
+LiveCaptions is a macOS live-captioning and translation app. It captures audio from all Mac apps or a selected browser, transcribes it, and shows the original text and translation in a movable floating caption panel that can optionally ignore mouse events.
 
 ## Features
 
-- Captures audio from a single selected browser without a virtual audio driver
+- Captures all Mac playback or a selected browser (Chrome or Safari) without a virtual audio driver
 - Floating live captions with bilingual, original-only, or translation-only display modes
 - Two engines:
   - **Apple built-in**: SpeechTranscriber + Apple Translation
@@ -25,7 +25,7 @@ LiveCaptions is a macOS live-captioning and translation app. It captures audio p
 - macOS 26.0 or later; currently verified on macOS 27.2.1
 - Apple Silicon Mac (MLX is required for the offline model; 16 GB RAM or more is recommended)
 - Swift 6 / Xcode 26 or later; currently verified with Xcode 27.3
-- Chrome or Safari
+- An audio source such as Claude Desktop, QuickTime, Chrome or Safari
 - [`uv`](https://github.com/astral-sh/uv), only when using the offline model:
 
 ```bash
@@ -66,11 +66,13 @@ open "$HOME/Desktop/LiveCaptions.app"
 
 ## First use
 
-1. Play audible video or audio in Chrome or Safari.
+1. Play video or audio in any app.
 2. Open LiveCaptions.
-3. Choose the browser, source language, caption language, and display mode in the control window.
+3. Choose the audio source, source language, caption language, and display mode in the control window.
 4. The first time you record or start captions, macOS may ask for Screen & System Audio Recording permission. The app opens the corresponding settings page directly; you can also use the “Audio Recording Permission” button in the control window.
 5. Click “Start Live Captions”.
+
+For Claude Desktop and other players, select **Audio Source → All Mac Audio**. You can start captions before playback. Core Audio taps the output directly without using the microphone. Pause other audio to avoid mixing voices. Protected content may be silent.
 
 If a translation language pack is missing, the app jumps directly to System Settings → General → Language & Region → Translation Languages. Return to the app after the download finishes and start captions again.
 
@@ -144,7 +146,7 @@ Diagnostic recordings are stored in:
 If a recording is nearly silent, check that:
 
 - The media is audible and not paused
-- The correct browser is selected
+- The correct audio source is selected. Use “All Mac Audio” for apps such as Claude Desktop.
 - Screen & System Audio Recording permission is enabled
 - The audio is not protected by DRM or another content-protection mechanism
 
@@ -192,7 +194,7 @@ Tests/CaptureCoreTests/    Swift Testing tests
 
 ## Privacy
 
-- Audio is captured only from the browser selected by the user.
+- The default source is Chrome. “All Mac Audio” mixes all capturable playback, including notifications and other apps.
 - Diagnostic recordings remain in the local Application Support folder.
 - After the offline models are downloaded, speech recognition and translation do not need to be sent to an external service.
 - The Apple built-in engine uses system frameworks. Whether translation is processed on-device depends on macOS translation privacy and language-pack settings.

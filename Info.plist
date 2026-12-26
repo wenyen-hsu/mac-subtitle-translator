@@ -8,5 +8,5 @@
 <key>CFBundleShortVersionString</key><string>0.1</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>CFBundleIconFile</key><string>LiveCaptions.icns</string>
-<key>NSAudioCaptureUsageDescription</key><string>擷取所選瀏覽器播放的音訊，將測試錄音儲存在這台 Mac 供回放。</string>
+<key>NSAudioCaptureUsageDescription</key><string>擷取所選瀏覽器或整台 Mac 的播放音訊以產生即時字幕。手動錄音時會在本機存檔。</string>
 </dict></plist>
