@@ -4,6 +4,12 @@
 
 LiveCaptions is a macOS live-captioning and translation app. It captures audio playing in Chrome or Safari, transcribes it, and shows the original text and translation in a movable floating caption panel that can optionally ignore mouse events.
 
+## iPhone beta (iOS 27 or later)
+
+Invited testers can check for LiveCaptions 1.0 (build 5) in TestFlight. Start capture, share the entire screen and switch to YouTube. The app translates English audio to Traditional Chinese on device. Choose bilingual or compact Chinese-only captions before capture. Closing Picture in Picture stops capture by default. The model, recording and installation instructions below apply to Mac.
+
+[How it works](iOS/README.md) · [Build 5 test checklist in Traditional Chinese](iOS/README.md#build-5-手機測試清單)
+
 ## Features
 
 - Captures audio from a single selected browser without a virtual audio driver

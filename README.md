@@ -4,7 +4,11 @@
 
 LiveCaptions 是一款 macOS 即時字幕與翻譯 App。它會擷取 Chrome 或 Safari 正在播放的聲音，辨識語音後把原文與譯文顯示在可拖曳、可設定滑鼠穿透的浮動字幕面板上。
 
-iPhone 使用者請看 [iOS 27 操作與運作原理](iOS/README.md)，包含螢幕分享、耳機收音、字幕縮放及子母畫面限制。
+## iPhone 測試版（iOS 27 起）
+
+受邀測試者可在 TestFlight 確認 LiveCaptions 1.0（Build 5）。用「開始擷取」分享整個螢幕，切回 YouTube 即可在耳機播放時試用英文轉繁中。子母畫面支援雙語或繁中窄版，關閉浮窗預設停止擷取。下方的模型、錄音和安裝說明適用於 Mac。
+
+[手機操作與原理](iOS/README.md) · [Build 5 手機測試清單](iOS/README.md#build-5-手機測試清單)
 
 ## 主要功能
 
