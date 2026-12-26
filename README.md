@@ -34,7 +34,7 @@ brew install uv
 
 ## 下載安裝
 
-**Mac 測試功能**　整台 Mac 收音、音量指示、啟動重試與定稿延遲統計可從 [Mac PR #3](https://github.com/wenyen-hsu/mac-subtitle-translator/pull/3) 查看。若要測試這些功能，請以該分支建置。公開下載版 v1.2.1 早於這次更新。
+**Mac v1.3.0** 支援整台 Mac 收音、音量指示、啟動重試和定稿延遲統計。[更新內容](https://github.com/wenyen-hsu/mac-subtitle-translator/releases/tag/v1.3.0)
 
 不想自己編譯的話，可以直接下載建好的 App：
 
