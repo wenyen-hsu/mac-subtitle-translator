@@ -95,6 +95,52 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
         }
     }
 
+    @Published private(set) var testRemaining: Int?
+    @Published private(set) var report = ""
+    @Published var reportPending = false
+    private var test: LatencyTest?
+    private var testTimer: Task<Void, Never>?
+    private var testOwnsCapture = false
+
+    func runTest(_ selection: CaptionOptions) {
+        guard testRemaining == nil else { return }
+        testRemaining = 60
+        testOwnsCapture = !active
+        if !active { start(selection) }
+        if startedAt > 0 { beginTest() }
+    }
+
+    private func beginTest() {
+        guard testRemaining != nil, test == nil else { return }
+        test = LatencyTest(received: received, audible: audible, frames: video.frames, battery: UIDevice.current.batteryLevel)
+        testTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, let elapsed = self.test?.elapsed else { return }
+                if elapsed >= 60 {
+                    let shouldStop = self.testOwnsCapture
+                    self.finishTest(completed: true)
+                    if shouldStop { self.stop() }
+                    return
+                }
+                self.testRemaining = 60 - Int(elapsed)
+            }
+        }
+    }
+
+    private func finishTest(completed: Bool) {
+        testTimer?.cancel()
+        testTimer = nil
+        testRemaining = nil
+        testOwnsCapture = false
+        guard let test else { return }
+        report = test.summary(options: options, compact: video.compact, audio: received, sound: audible,
+                              frameCount: video.frames, level: UIDevice.current.batteryLevel,
+                              heat: ProcessInfo.processInfo.thermalState.rawValue, completed: completed)
+        self.test = nil
+        reportPending = completed
+    }
+
     func start(_ selection: CaptionOptions) {
         guard !active else { return }
         options = selection
@@ -168,10 +214,13 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
             initialBattery = UIDevice.current.batteryLevel
             initialFrames = video.frames
             startedAt = ProcessInfo.processInfo.systemUptime
+            beginTest()
             status = tr("準備辨識…", "Preparing recognition…") + " " + options.source.title
             let pipeline = CaptionPipeline(source: options.source.rawValue, target: options.translationTarget,
                                            showOriginal: !video.compact, onTiming: { [weak self] sample in
-                if self?.stream === capture { self?.timing = sample }
+                guard let self, self.stream === capture else { return }
+                self.timing = sample
+                self.test?.record(sample, heat: ProcessInfo.processInfo.thermalState.rawValue)
             })
             task = Task { [weak self] in
                 do {
@@ -196,6 +245,7 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
 
     func stop(_ message: String = tr("已停止，保留最後一段字幕", "Stopped. Last caption retained.")) {
         waiting = false
+        finishTest(completed: false)
         if startedAt > 0 {
             updatePerformance()
             startedAt = 0

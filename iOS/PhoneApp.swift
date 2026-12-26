@@ -89,6 +89,7 @@ struct Home: View {
                     } label: {
                         Label(session.active ? tr("停止擷取", "Stop Capture") : tr("開始擷取", "Start Capture"), systemImage: session.active ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).controlSize(.large).tint(session.active ? .red : .teal).disabled(!session.active && (preparing || readyPair != pair))
+                    DiagnosticControls(session: session, options: options, ready: !preparing && readyPair == pair)
                     Button { video.toggle() } label: {
                         Label(video.floating ? tr("關閉子母畫面", "Close Picture in Picture") : tr("開啟子母畫面", "Start Picture in Picture"), systemImage: "pip").frame(maxWidth: .infinity)
                     }.buttonStyle(.bordered).controlSize(.large).disabled(!session.active)
