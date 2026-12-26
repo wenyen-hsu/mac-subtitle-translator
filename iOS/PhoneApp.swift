@@ -18,6 +18,9 @@ struct Home: View {
     @AppStorage("phone.source") private var source = CaptionLanguage.english
     @AppStorage("phone.target") private var target = CaptionLanguage.chinese
     @AppStorage("phone.originalOnly") private var originalOnly = false
+    @State private var confirmSharing = false
+    @State private var testing = false
+    private let pages = "https://github.com/wenyen-hsu/mac-subtitle-translator/blob/950e32cccf67a177d3e3e830bbbdc57fc2a7a173/iOS/"
     @State private var preparing = false
     @State private var readyPair: String?
     private var pair: String { source.rawValue + "/" + (options.translationTarget ?? "") }
@@ -85,14 +88,26 @@ struct Home: View {
                         .clipShape(RoundedRectangle(cornerRadius: 18))
                         .accessibilityLabel(session.original + session.translated)
                     Button {
-                        if session.active { session.stop() } else { session.start(options) }
+                        if session.active {
+                            session.stop()
+                        } else {
+                            testing = false
+                            confirmSharing = true
+                        }
                     } label: {
-                        Label(session.active ? tr("停止擷取", "Stop Capture") : tr("開始擷取", "Start Capture"), systemImage: session.active ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent).controlSize(.large).tint(session.active ? .red : .teal).disabled(!session.active && (preparing || readyPair != pair))
-                    DiagnosticControls(session: session, options: options, ready: !preparing && readyPair == pair)
+                        Label(captureTitle, systemImage: session.active ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
+                    }.buttonStyle(.borderedProminent).controlSize(.large).tint(session.active ? .red : .teal).disabled(session.stopping || (!session.active && (preparing || readyPair != pair)))
+                    DiagnosticControls(session: session, ready: !preparing && readyPair == pair) {
+                        if session.capturing {
+                            session.runTest(options)
+                        } else {
+                            testing = true
+                            confirmSharing = true
+                        }
+                    }
                     Button { video.toggle() } label: {
                         Label(video.floating ? tr("關閉子母畫面", "Close Picture in Picture") : tr("開啟子母畫面", "Start Picture in Picture"), systemImage: "pip").frame(maxWidth: .infinity)
-                    }.buttonStyle(.bordered).controlSize(.large).disabled(!session.active)
+                    }.buttonStyle(.bordered).controlSize(.large).disabled(!session.capturing)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text(tr("字幕大小", "Text size"))
@@ -136,10 +151,24 @@ struct Home: View {
                         Text(tr("目前只收到靜音。請確認影片正在播放，或換一段非受保護的影片。", "Only silence detected. Check playback or try an unprotected video."))
                     }
                     if !video.message.isEmpty { Text(video.message).foregroundStyle(.orange) }
-                    Text(tr("選擇分享整個螢幕，接著切到 YouTube 播放所選語言的影片。擷取期間會處理其他 App 的音訊。僅在本機辨識，不儲存影音。測試完請停止擷取。", "Share the entire screen and play a video in the selected language. Audio from other apps may be included. Processing stays on device. Stop capture when finished."))
+                    Text(tr("選擇分享整個螢幕，接著播放你有權處理的影片。擷取期間會處理其他 App 的音訊。僅在本機辨識，不儲存影音。測試完請停止擷取。", "Share the entire screen and play a video you have permission to process. Audio from other apps may be included. Processing stays on device. Stop capture when finished."))
                         .font(.footnote).foregroundStyle(.secondary)
+                    HStack {
+                        Link(tr("隱私權政策", "Privacy Policy"), destination: URL(string: pages + "Privacy.md")!)
+                        Spacer()
+                        Link(tr("使用支援", "Support"), destination: URL(string: pages + "Support.md")!)
+                    }
                 }.padding(20)
             }.navigationTitle("LiveCaptions")
+        }
+        .alert(tr("分享播放音訊", "Share playback audio"), isPresented: $confirmSharing) {
+            Button(tr("取消", "Cancel"), role: .cancel) {}
+            Button(tr("繼續分享", "Continue")) {
+                guard !preparing, readyPair == pair else { return }
+                if testing { session.runTest(options) } else { session.start(options) }
+            }
+        } message: {
+            Text(tr("分享整個螢幕期間，其他 App 的聲音也可能被即時轉成字幕。請先暫停私人內容。只在本機處理音訊，不保存影音。可在這裡或點 iOS 分享指示停止。", "While sharing your entire screen, audio from other apps may be captioned. Pause private playback first. Audio is processed on this device. No recordings are saved. Stop here or via the iOS sharing indicator."))
         }
         .onGeometryChange(for: Bool.self) { geometry in
             geometry.size.width > geometry.size.height
@@ -154,6 +183,12 @@ struct Home: View {
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
             video.updateOrientation()
         }
+    }
+
+    private var captureTitle: String {
+        if session.stopping { return tr("正在停止…", "Stopping…") }
+        if session.needsStopRetry { return tr("重試停止分享", "Retry Stop") }
+        return session.active ? tr("停止擷取", "Stop Capture") : tr("開始擷取", "Start Capture")
     }
 
     private func metric(_ title: String, _ value: Double?) -> some View {

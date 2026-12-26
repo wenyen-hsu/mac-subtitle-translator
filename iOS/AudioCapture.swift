@@ -44,7 +44,12 @@ final class AudioSink: NSObject, SCStreamOutput {
 @MainActor
 final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver, SCStreamDelegate {
     @Published var status = tr("準備就緒", "Ready")
-    @Published var active = false
+    @Published private(set) var active = false
+    @Published private(set) var stopping = false
+    @Published private(set) var needsStopRetry = false
+    @Published private(set) var capturing = false
+    private var starting = false
+    private var stopMessage = ""
     private var options = CaptionOptions()
     @Published var original = ""
     @Published var translated = ""
@@ -86,7 +91,7 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
         super.init()
         picker.add(self)
         video.onDismiss = { [weak self] in
-            guard let self, self.active else { return }
+            guard let self, self.capturing else { return }
             if self.video.keepListening {
                 self.status = tr("浮窗已關閉，仍在擷取", "PiP closed. Capture continues.")
             } else {
@@ -182,7 +187,10 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
-        Task { @MainActor in if self.stream === stream { stop(error.localizedDescription) } }
+        Task { @MainActor in
+            guard self.stream === stream else { return }
+            let reason = stopping ? stopMessage : tr("系統已結束分享。", "System sharing ended. ") + error.localizedDescription
+            finishCapture(reason) }
     }
 
     private func begin(_ filter: SCContentFilter) async {
@@ -197,7 +205,7 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
         sink = output
         output.report = { [weak self, weak capture] received, audible in
             Task { @MainActor in
-                guard let self, let capture, self.stream === capture else { return }
+                guard let self, let capture, self.stream === capture, self.capturing else { return }
                 self.received = received
                 self.audible = audible
                 if received >= self.nextReading && self.startedAt > 0 {
@@ -208,8 +216,15 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
         }
         do {
             try capture.addStreamOutput(output, type: .audio, sampleHandlerQueue: DispatchQueue(label: "LiveCaptions.audio"))
+            starting = true
             try await capture.startCapture()
             guard stream === capture else { try? await capture.stopCapture(); return }
+            starting = false
+            if stopping {
+                requestStop(capture)
+                return
+            }
+            capturing = true
             UIDevice.current.isBatteryMonitoringEnabled = true
             initialBattery = UIDevice.current.batteryLevel
             initialFrames = video.frames
@@ -218,14 +233,14 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
             status = tr("準備辨識…", "Preparing recognition…") + " " + options.source.title
             let pipeline = CaptionPipeline(source: options.source.rawValue, target: options.translationTarget,
                                            showOriginal: !video.compact, onTiming: { [weak self] sample in
-                guard let self, self.stream === capture else { return }
+                guard let self, self.stream === capture, self.capturing else { return }
                 self.timing = sample
                 self.test?.record(sample, heat: ProcessInfo.processInfo.thermalState.rawValue)
             })
             task = Task { [weak self] in
                 do {
                     try await pipeline.run(output.audio) { [weak self] text, translation in
-                        guard let self, self.stream === capture, !Task.isCancelled else { return }
+                        guard let self, self.stream === capture, self.capturing, !Task.isCancelled else { return }
                         if text.hasSuffix("…") && self.original.isEmpty {
                             self.status = text
                         } else {
@@ -235,15 +250,45 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
                         }
                         self.video.draw(text, translation)
                     }
-                    if self?.stream === capture { self?.stop(tr("辨識已結束", "Transcription ended")) }
+                    if self?.stream === capture, self?.capturing == true { self?.stop(tr("辨識已結束", "Transcription ended")) }
                 } catch {
-                    if self?.stream === capture { self?.stop(error.localizedDescription) }
+                    if self?.stream === capture, self?.capturing == true { self?.stop(error.localizedDescription) }
                 }
             }
-        } catch { if stream === capture { stop(error.localizedDescription) } }
+        } catch {
+            if stream === capture { finishCapture(error.localizedDescription) }
+        }
     }
 
     func stop(_ message: String = tr("已停止，保留最後一段字幕", "Stopped. Last caption retained.")) {
+        guard active, !stopping else { return }
+        stopMessage = message
+        stopping = true
+        needsStopRetry = false
+        status = tr("正在停止分享…", "Stopping screen sharing…")
+        endProcessing()
+        guard let stream else { finishCapture(message); return }
+        // If the picker just returned, finish starting before requesting a stop.
+        if !starting { requestStop(stream) }
+    }
+
+    private func requestStop(_ capture: SCStream) {
+        Task {
+            do {
+                try await capture.stopCapture()
+                guard stream === capture else { return }
+                finishCapture(stopMessage)
+            } catch {
+                guard stream === capture else { return }
+                stopping = false
+                needsStopRetry = true
+                status = tr("未能確認停止。請重試或點 iOS 分享指示停止。", "Stop not confirmed. Retry or stop via the iOS sharing indicator.")
+            }
+        }
+    }
+
+    private func endProcessing() {
+        capturing = false
         waiting = false
         finishTest(completed: false)
         if startedAt > 0 {
@@ -251,16 +296,21 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
             startedAt = 0
             UIDevice.current.isBatteryMonitoringEnabled = false
         }
-        active = false
-        status = message
         task?.cancel()
         task = nil
         sink?.input.finish()
         sink = nil
         video.stop()
-        let previous = stream
+    }
+
+    private func finishCapture(_ message: String) {
+        if !stopping && !needsStopRetry { endProcessing() }
         stream = nil
+        starting = false
         picker.isActive = false
-        Task { try? await previous?.stopCapture() }
+        stopping = false
+        needsStopRetry = false
+        active = false
+        status = message
     }
 }

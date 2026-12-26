@@ -6,9 +6,9 @@ LiveCaptions 是一款 macOS 即時字幕與翻譯 App。它會擷取整台 Mac 
 
 ## iPhone 測試版（iOS 27 起）
 
-受邀測試者可在 TestFlight 確認 LiveCaptions 1.0（Build 8）。介面支援繁體中文和 English。選影片原文和字幕語言，依提示下載 Apple 語音與翻譯資源。分享整個螢幕後切回 YouTube，試用雙語或窄版譯文浮窗。手機轉橫時字幕畫格會加寬，也可開啟「固定寬版字幕」。「一鍵測試」會量測 60 秒，回到 App 後可確認寄送效能報告。下方的模型、錄音和安裝說明適用於 Mac。
+受邀測試者可在 TestFlight 確認 LiveCaptions 1.0（Build 9）。介面支援繁體中文和 English。選影片原文和字幕語言，依提示下載 Apple 語音與翻譯資源。分享整個螢幕後切回 YouTube，試用雙語或窄版譯文浮窗。手機轉橫時字幕畫格會加寬，也可開啟「固定寬版字幕」。「一鍵測試」會量測 60 秒，回到 App 後可確認寄送效能報告。下方的模型、錄音和安裝說明適用於 Mac。
 
-[手機操作與原理](iOS/README.md) · [Build 8 手機測試清單](iOS/README.md#build-8-手機測試清單)
+[手機操作與原理](iOS/README.md) · [Build 9 手機測試清單](iOS/README.md#build-9-手機測試清單)
 
 ## 主要功能
 

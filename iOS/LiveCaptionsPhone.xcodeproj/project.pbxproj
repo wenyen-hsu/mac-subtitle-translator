@@ -16,6 +16,7 @@
 		8AC1439A785BC37EAAFF2583 /* PhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4F32ADE6DEEC199F33AB99 /* PhoneApp.swift */; };
 		B433E99C769084B7AFEE49A7 /* SystemSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE29E14C0A1B955E721D23F8 /* SystemSettingsPane.swift */; };
 		BE0588EC2BAD2711A0B30986 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 099418629E59BA321FDB9527 /* Diagnostics.swift */; };
+		BFF7FDCD2B9C5DA2D282D176 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13C8D7D025C5AF589CA3E457 /* PrivacyInfo.xcprivacy */; };
 		C301E9133E78046882D5076B /* AudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29E4FAAAA59F9A3CF77C9462 /* AudioCapture.swift */; };
 		DFCB28A30B4BA3D91A15C910 /* CaptionVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196009DDABB8CB5E70C61BF8 /* CaptionVideo.swift */; };
 		ED2B2D58D0B79693266697C9 /* UIText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60BF02C6BA5B8A76C3F9DC30 /* UIText.swift */; };
@@ -35,6 +36,7 @@
 
 /* Begin PBXFileReference section */
 		099418629E59BA321FDB9527 /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
+		13C8D7D025C5AF589CA3E457 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		196009DDABB8CB5E70C61BF8 /* CaptionVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionVideo.swift; sourceTree = "<group>"; };
 		29E4FAAAA59F9A3CF77C9462 /* AudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCapture.swift; sourceTree = "<group>"; };
 		3D926EC13750AD1BF471498C /* libCaptureCore.a */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = archive.ar; path = libCaptureCore.a; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -82,6 +84,7 @@
 				099418629E59BA321FDB9527 /* Diagnostics.swift */,
 				3742865781E4F031610D78D9 /* InfoPlist.strings */,
 				AB4F32ADE6DEEC199F33AB99 /* PhoneApp.swift */,
+				13C8D7D025C5AF589CA3E457 /* PrivacyInfo.xcprivacy */,
 			);
 			name = iOS;
 			path = .;
@@ -206,6 +209,7 @@
 			files = (
 				082A23F435772B43325BC059 /* Assets.xcassets in Resources */,
 				286B76FDEFB4B6F4F24C855B /* InfoPlist.strings in Resources */,
+				BFF7FDCD2B9C5DA2D282D176 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -313,7 +317,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = QSJ2X775UA;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -401,7 +405,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = QSJ2X775UA;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

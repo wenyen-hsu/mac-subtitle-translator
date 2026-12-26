@@ -39,8 +39,8 @@ struct LatencyTest {
 
 struct DiagnosticControls: View {
     @ObservedObject var session: Session
-    let options: CaptionOptions
     let ready: Bool
+    let start: () -> Void
     @Environment(\.scenePhase) private var phase
     @State private var composing = false
     private var recipient: String {
@@ -52,8 +52,8 @@ struct DiagnosticControls: View {
             if let remaining = session.testRemaining {
                 Text(tr("測試剩餘 \(remaining) 秒", "Testing · \(remaining)s remaining")).monospacedDigit()
             } else {
-                Button(tr("一鍵測試（60 秒）", "Run 60-second test")) { session.runTest(options) }
-                    .disabled(!session.active && !ready)
+                Button(tr("一鍵測試（60 秒）", "Run 60-second test")) { start() }
+                    .disabled(session.active ? !session.capturing : !ready)
                 if !session.report.isEmpty {
                     Text(session.report.components(separatedBy: "\nelapsed_ms,")[0])
                         .font(.caption.monospaced()).textSelection(.enabled)
@@ -65,8 +65,8 @@ struct DiagnosticControls: View {
                     }
                 }
             }
-            Text(tr("測試會保留既有擷取，若由測試啟動則到時停止。只記錄語言、時間與效能，回到 App 可確認寄至測試回饋信箱。",
-                    "An existing capture continues. Capture started by the test stops automatically. Review and send language, timing and performance data to the beta feedback inbox on return."))
+            Text(tr("測試會保留既有擷取，若由測試啟動則到時停止。只記錄語言、時間與效能，回到 App 可確認寄至回饋信箱。",
+                    "An existing capture continues. Capture started by the test stops automatically. Review and send language, timing and performance data to the feedback inbox on return."))
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .onChange(of: phase, initial: true) { _, _ in offerMail() }
