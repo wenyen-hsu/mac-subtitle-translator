@@ -138,3 +138,35 @@ import CaptureCore
     timing.record(audioEnd: 20, recognizedAt: 21, translatedAt: nil)
     #expect(timing.translation == nil)
 }
+
+@Test func dualSpeechKeepsTranslationWhenOneSourceMatchesTarget() {
+    var options = CaptionOptions()
+    options.target = .english
+    options.secondary = .english
+    #expect(options.spokenLanguages == [.english])
+    #expect(options.translationTarget == nil)
+    options.secondary = .japanese
+    #expect(options.translationTarget == "en")
+    options.mode = .original
+    #expect(options.translationTarget == nil)
+}
+
+@Test func dualSpeechSelectsOneFinalPerInterval() {
+    var selection = SpokenSelection()
+    let weak = SpokenSegment(source: "en-US", text: "Asuba", start: 0, end: 2, confidence: 0.4)
+    let strong = SpokenSegment(source: "ja-JP", text: "明日は", start: 0.1, end: 2.1, confidence: 0.9)
+    selection.offer(weak)
+    selection.offer(strong)
+    selection.offer(SpokenSegment(source: "en-US", text: "Next", start: 2.2, end: 4, confidence: 0.8))
+    #expect(selection.take()?.text == strong.text)
+    selection.offer(weak)
+    #expect(selection.take()?.text == "Next")
+    #expect(selection.take() == nil)
+}
+
+@Test @MainActor func draftLanguageCanChangeWithIdenticalText() {
+    let queue = TranslationQueue()
+    queue.submit("chat", final: false, audioEnd: 1, now: 2, source: "en-US")
+    queue.submit("chat", final: false, audioEnd: 1, now: 2, source: "fr-FR")
+    #expect(queue.next()?.source == "fr-FR")
+}

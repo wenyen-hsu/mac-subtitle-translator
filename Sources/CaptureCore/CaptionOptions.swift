@@ -118,12 +118,17 @@ public enum CaptionMode: String, CaseIterable {
 
 public struct CaptionOptions {
     public var source = CaptionLanguage.english
+    public var secondary: CaptionLanguage?
+    public var spokenLanguages: [CaptionLanguage] {
+        guard let secondary, secondary != source else { return [source] }
+        return [source, secondary]
+    }
     public var target = CaptionLanguage.chinese
     public var mode = CaptionMode.both
     public init() {}
 
     public var translationTarget: String? {
-        mode == .original || source == target ? nil : target.translationID
+        mode == .original || spokenLanguages.allSatisfy { $0 == target } ? nil : target.translationID
     }
 
     public mutating func normalizeSource(for engine: CaptionEngine) {

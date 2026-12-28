@@ -252,8 +252,9 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
             initialFrames = video.frames
             startedAt = ProcessInfo.processInfo.systemUptime
             beginTest()
-            status = tr("準備辨識…", "Preparing recognition…") + " " + options.source.title
+            status = tr("準備辨識…", "Preparing recognition…") + " " + options.spokenLanguages.map(\.title).joined(separator: " + ")
             let pipeline = CaptionPipeline(source: options.source.rawValue, target: options.translationTarget,
+                                           secondary: options.secondary?.rawValue,
                                            showOriginal: !video.compact, onTiming: { [weak self] sample in
                 guard let self, self.stream === capture, self.capturing else { return }
                 self.timing = sample

@@ -16,6 +16,7 @@ struct Home: View {
     @ObservedObject var video: CaptionVideo
     @State private var language = UILanguage.current
     @AppStorage("phone.source") private var source = CaptionLanguage.english
+    @AppStorage("phone.secondary") private var secondary = ""
     @AppStorage("phone.target") private var target = CaptionLanguage.chinese
     @AppStorage("phone.originalOnly") private var originalOnly = false
     @State private var confirmSharing = false
@@ -23,11 +24,14 @@ struct Home: View {
     private let pages = "https://github.com/wenyen-hsu/mac-subtitle-translator/blob/0b22ba4a2345524bdfca724cd992e25d84ab1545/iOS/"
     @State private var preparing = false
     @State private var readyPair: String?
-    private var pair: String { source.rawValue + "/" + (options.translationTarget ?? "") }
+    private var pair: String { options.spokenLanguages.map(\.rawValue).joined(separator: "+") + "/" + (options.translationTarget ?? "") }
 
     private var options: CaptionOptions {
         var choice = CaptionOptions()
         choice.source = source
+        if let second = CaptionLanguage(rawValue: secondary), second != source, second.supportsSource(in: .apple) {
+            choice.secondary = second
+        }
         choice.target = target
         choice.mode = originalOnly ? .original : .both
         return choice
@@ -58,10 +62,23 @@ struct Home: View {
                 }.labelsHidden()
             }
             languagePicker(tr("影片原文", "Spoken language"), $source, CaptionLanguage.sources(for: .apple))
+            Picker(tr("第二原文（測試）", "Second language (beta)"), selection: $secondary) {
+                Text(tr("關閉", "Off")).tag("")
+                ForEach(CaptionLanguage.sources(for: .apple).filter { $0 != source }, id: \.self) {
+                    Text($0.title).tag($0.rawValue)
+                }
+            }
+            .onChange(of: source, initial: true) { _, _ in
+                if options.secondary == nil { secondary = "" }
+            }
+            if options.secondary != nil {
+                Text(tr("適合兩種語言輪流說話。暫稿可能修正，耗電量可能增加。", "For alternating speakers. Drafts may change and battery use may increase."))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Toggle(tr("只顯示原文", "Original only"), isOn: $originalOnly)
             if !originalOnly {
                 languagePicker(tr("字幕語言", "Translate to"), $target, CaptionLanguage.allCases)
-                if source == target {
+                if options.translationTarget == nil {
                     Text(tr("語言相同，只顯示原文。", "Matching languages show only the original.")).font(.footnote)
                 }
             }
@@ -245,18 +262,30 @@ private struct LanguageResources: View {
         failure = ""
         needsDownload = false
         defer { if download && preparation == nil { preparing = false } }
-        let source = Locale(identifier: options.source.rawValue)
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: source) else {
-            status = tr("此裝置不支援所選語音，請換一種原文語言。", "Choose another spoken language. Recognition is unavailable on this device for this language.")
-            return
+        for language in options.spokenLanguages {
+            guard await check(language, download: download) else {
+                status = language.title + " · " + status
+                return
+            }
         }
         guard !Task.isCancelled else { return }
+        if options.secondary != nil { status = tr("兩種原文資源已就緒", "Both languages ready") }
+        readyPair = pair
+    }
+
+    private func check(_ language: CaptionLanguage, download: Bool) async -> Bool {
+        let source = Locale(identifier: language.rawValue)
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: source) else {
+            status = tr("此裝置不支援所選語音，請換一種原文語言。", "Choose another spoken language. Recognition is unavailable on this device for this language.")
+            return false
+        }
+        guard !Task.isCancelled else { return false }
         let speech = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
         let speechStatus = await AssetInventory.status(forModules: [speech])
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
         guard speechStatus != .unsupported else {
             status = tr("請換一種支援語音辨識的語言。", "Select a supported spoken language.")
-            return
+            return false
         }
         var speechInstalled = speechStatus == .installed
         if download && !speechInstalled {
@@ -269,16 +298,16 @@ private struct LanguageResources: View {
             } catch {
                 status = tr("語音資源尚未安裝", "Speech resources not installed")
                 failure = error.localizedDescription
-                return
+                return false
             }
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
         status = speechInstalled ? tr("語音已安裝", "Speech installed") : tr("語音待下載", "Speech download needed")
-        if let target = options.translationTarget {
-            let from = Locale.Language(identifier: options.source.rawValue)
+        if let target = options.translationTarget, language != options.target {
+            let from = Locale.Language(identifier: language.rawValue)
             let to = Locale.Language(identifier: target)
             let availability = await LanguageAvailability().status(from: from, to: to)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             switch availability {
             case .installed:
                 status += tr(" · 翻譯已安裝", " · Translation installed")
@@ -289,13 +318,13 @@ private struct LanguageResources: View {
                     status = tr("準備翻譯語言包…", "Preparing translation languages…")
                     preparation = .init(source: from, target: to)
                 }
-                return
+                return false
             default:
                 status += tr(" · 不支援此語言組合，請更換字幕語言或只顯示原文。", " · Unsupported pair. Change the target or select original only.")
-                return
+                return false
             }
         }
         needsDownload = !speechInstalled
-        if speechInstalled { readyPair = pair }
+        return speechInstalled
     }
 }

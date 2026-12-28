@@ -6,12 +6,13 @@ import CaptureCore
 struct CaptionPipeline {
     let source: String
     let target: String?
+    var secondary: String? = nil
     var showOriginal = true
     var onTiming: @MainActor @Sendable (CaptionTiming) -> Void = { _ in }
     typealias Render = @MainActor @Sendable (String, String) -> Void
 
-    private func translator() async throws -> TranslationSession? {
-        guard let target, source != target else { return nil }
+    private func translator(_ source: String) async throws -> TranslationSession? {
+        guard let target, source != target, CaptionLanguage(rawValue: source)?.translationID != target else { return nil }
         let from = Locale.Language(identifier: source)
         let to = Locale.Language(identifier: target)
         switch await LanguageAvailability().status(from: from, to: to) {
@@ -21,80 +22,126 @@ struct CaptionPipeline {
         }
     }
 
-    func run(_ audio: AsyncStream<AVAudioPCMBuffer>, render: @escaping Render) async throws {
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: source)) else {
+    private func recognizer(_ language: String, render: Render) async throws -> SpeechTranscriber {
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language)) else {
             throw CaptureError(tr("此語音辨識語言不受支援", "This speech recognition language is not supported"))
         }
-        let speech = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+        let speech = secondary == nil ? SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+            : SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults],
+                                attributeOptions: [.transcriptionConfidence, .audioTimeRange])
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [speech]) {
             await render(tr("正在下載 Apple 語音資源…", "Downloading Apple speech assets…"), "")
             try await request.downloadAndInstall()
         }
-        let translation = try await translator()
-        let analyzer = SpeechAnalyzer(modules: [speech])
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [speech]) else {
+        return speech
+    }
+
+    func run(_ audio: AsyncStream<AVAudioPCMBuffer>, render: @escaping Render) async throws {
+        let languages = [source] + [secondary].compactMap { $0 }
+        var modules: [SpeechTranscriber] = []
+        var sessions: [String: TranslationSession] = [:]
+        for language in languages {
+            modules.append(try await recognizer(language, render: render))
+            sessions[language] = try await translator(language)
+        }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules) else {
             throw CaptureError(tr("無可用的辨識音訊格式", "No usable recognition audio format"))
         }
-        try Task.checkCancellation()
-        let (inputs, feed) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(150))
+        let analyzers = modules.map { SpeechAnalyzer(modules: [$0]) }
+        let streams = modules.map { _ in AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(150)) }
         let (updates, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let presenter = await CaptionPresenter(render: render, showOriginal: showOriginal, onTiming: onTiming)
-        try await analyzer.start(inputSequence: inputs)
-        await render(tr("正在聆聽…", "Listening…"), "")
+        let selection = await DualRecognition(presenter: presenter, translating: target != nil, signal: signal)
         defer {
-            feed.finish()
+            for stream in streams { stream.continuation.finish() }
             signal.finish()
+            for analyzer in analyzers { Task { await analyzer.cancelAndFinishNow() } }
         }
-        defer { Task { await analyzer.cancelAndFinishNow() } }
+        for (analyzer, input) in zip(analyzers, streams) {
+            try Task.checkCancellation()
+            try await analyzer.start(inputSequence: input.stream)
+        }
+        await render(tr("正在聆聽…", "Listening…"), "")
         try await withThrowingTaskGroup(of: Void.self) { group in
+            let (pauses, boundaries) = AsyncStream<CMTime>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            if secondary != nil {
+                group.addTask {
+                    for await time in pauses {
+                        for analyzer in analyzers { try await analyzer.finalize(through: time) }
+                    }
+                }
+            }
             group.addTask {
                 defer {
-                    feed.finish()
-                    if Task.isCancelled { Task { await analyzer.cancelAndFinishNow() } }
+                    boundaries.finish()
+                    for stream in streams { stream.continuation.finish() }
+                    if Task.isCancelled {
+                        for analyzer in analyzers { Task { await analyzer.cancelAndFinishNow() } }
+                    }
                 }
                 var converter = PCMConverter(format: format)
-                var first = true
+                var frames: Int64 = 0
+                var pause = SpeechPause()
                 for await buffer in audio {
                     let converted = try converter.convert(buffer)
                     guard converted.frameLength > 0 else { continue }
-                    if first {
+                    if frames == 0 {
                         await presenter.startClock(duration: Double(converted.frameLength) / format.sampleRate)
-                        first = false
                     }
-                    feed.yield(AnalyzerInput(buffer: converted))
+                    let time = CMTime(value: frames, timescale: CMTimeScale(format.sampleRate))
+                    frames += Int64(converted.frameLength)
+                    for stream in streams {
+                        stream.continuation.yield(AnalyzerInput(buffer: converted, bufferStartTime: time))
+                    }
+                    if secondary != nil && pause.boundary(converted) {
+                        boundaries.yield(time)
+                    }
                 }
-                feed.finish()
+                boundaries.finish()
+                for stream in streams { stream.continuation.finish() }
                 if !Task.isCancelled {
-                    try await analyzer.finalizeAndFinishThroughEndOfInput()
+                    for analyzer in analyzers { try await analyzer.finalizeAndFinishThroughEndOfInput() }
                 }
             }
-            group.addTask {
+            group.addTask { [modules] in
                 defer { signal.finish() }
-                for try await result in speech.results {
-                    try Task.checkCancellation()
-                    let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { continue }
-                    await presenter.receive(text, final: result.isFinal, end: result.range.end.seconds,
-                                            translating: translation != nil, english: source.hasPrefix("en"))
-                    if translation != nil { signal.yield(()) }
+                try await withThrowingTaskGroup(of: Void.self) { readers in
+                    for (language, speech) in zip(languages, modules) {
+                        readers.addTask {
+                            for try await result in speech.results {
+                                try Task.checkCancellation()
+                                if secondary != nil {
+                                    await selection.receive(result, language: language)
+                                } else {
+                                    let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard !text.isEmpty else { continue }
+                                    await presenter.receive(text, final: result.isFinal, end: result.range.end.seconds,
+                                                            translating: target != nil, source: language)
+                                    if target != nil { signal.yield(()) }
+                                }
+                            }
+                        }
+                    }
+                    try await readers.waitForAll()
                 }
+                if !Task.isCancelled { await selection.flush() }
             }
-            if let translation {
-                group.addTask {
-                    try await translation.prepareTranslation()
-                    var draft: (id: Int, text: String, translation: String)?
+            if target != nil {
+                group.addTask { [sessions] in
+                    for translation in sessions.values { try await translation.prepareTranslation() }
+                    var draft: (id: Int, source: String, text: String, translation: String)?
                     for await _ in updates {
                         // Collapse a burst of partial revisions before taking the latest one.
                         if await !presenter.queue.hasFinals { try await Task.sleep(for: .milliseconds(25)) }
                         while let phrase = await presenter.queue.next() {
                             try Task.checkCancellation()
                             let result: String
-                            if let draft, draft.id == phrase.id, draft.text == phrase.text {
+                            if let draft, draft.id == phrase.id, draft.source == phrase.source, draft.text == phrase.text {
                                 result = draft.translation
                             } else {
-                                result = try await translation.translate(phrase.text).targetText
+                                result = try await sessions[phrase.source]?.translate(phrase.text).targetText ?? phrase.text
                             }
-                            draft = phrase.final ? nil : (phrase.id, phrase.text, result)
+                            draft = phrase.final ? nil : (phrase.id, phrase.source, phrase.text, result)
                             try Task.checkCancellation()
                             await presenter.present(result, for: phrase)
                         }
@@ -106,6 +153,97 @@ struct CaptionPipeline {
     }
 }
 
+// Ask both analyzers to close the same utterance during a pause. Otherwise a
+// recognizer hearing a foreign language can keep its result open for seconds.
+private struct SpeechPause {
+    private var heardSpeech = false
+    private var quiet = 0.0
+
+    mutating func boundary(_ buffer: AVAudioPCMBuffer) -> Bool {
+        let count = Int(buffer.frameLength)
+        let audible: Bool
+        if let samples = buffer.int16ChannelData?[0] {
+            audible = UnsafeBufferPointer(start: samples, count: count).contains { $0.magnitude > 320 }
+        } else if let samples = buffer.floatChannelData?[0] {
+            audible = UnsafeBufferPointer(start: samples, count: count).contains { abs($0) > 0.01 }
+        } else { return false }
+        if audible {
+            heardSpeech = true
+            quiet = 0
+        } else if heardSpeech {
+            quiet += Double(count) / buffer.format.sampleRate
+            if quiet >= 0.42 {
+                heardSpeech = false
+                return true
+            }
+        }
+        return false
+    }
+}
+
+@MainActor
+private final class DualRecognition {
+    private let presenter: CaptionPresenter
+    private let translating: Bool
+    private let signal: AsyncStream<Void>.Continuation
+    private var selection = SpokenSelection()
+    private var draftSource: String?
+    private var timer: Task<Void, Never>?
+
+    init(presenter: CaptionPresenter, translating: Bool, signal: AsyncStream<Void>.Continuation) {
+        self.presenter = presenter
+        self.translating = translating
+        self.signal = signal
+    }
+
+    func receive(_ result: SpeechTranscriber.Result, language: String) {
+        let runs = result.text.runs.filter { ($0.audioTimeRange?.end.seconds ?? result.range.end.seconds) > selection.through }
+        guard let first = runs.first, let last = runs.last else { return }
+        let text = String(result.text[first.range.lowerBound..<last.range.upperBound].characters)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+        // Japanese recognition can transliterate an entire English sentence
+        // into Latin characters with high confidence.
+        if language.hasPrefix("ja"), !text.unicodeScalars.contains(where: {
+            (0x3040...0x30ff).contains($0.value) || (0x3400...0x9fff).contains($0.value)
+        }) { return }
+        let end = last.audioTimeRange?.end.seconds ?? result.range.end.seconds
+        if !result.isFinal {
+            // Volatile results lack confidence. Stick to the first draft until
+            // final confidence arrives so competing revisions don't flicker.
+            guard selection.pending.isEmpty, draftSource == nil || draftSource == language else { return }
+            draftSource = language
+            display(text, source: language, final: false, end: end)
+            return
+        }
+        let scores = runs.compactMap { $0.transcriptionConfidence }
+        let confidence = scores.reduce(0, +) / Double(max(1, scores.count))
+        selection.offer(SpokenSegment(source: language, text: text,
+                                      start: first.audioTimeRange?.start.seconds ?? result.range.start.seconds,
+                                      end: end, confidence: confidence))
+        if timer == nil {
+            timer = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(220))
+                if !Task.isCancelled { self?.flush() }
+            }
+        }
+    }
+
+    func flush() {
+        timer?.cancel()
+        timer = nil
+        draftSource = nil
+        while let winner = selection.take() {
+            display(winner.text, source: winner.source, final: true, end: winner.end)
+        }
+    }
+
+    private func display(_ text: String, source: String, final: Bool, end: Double) {
+        presenter.receive(text, final: final, end: end, translating: translating, source: source)
+        if translating { signal.yield(()) }
+    }
+}
+
 @MainActor
 private final class CaptionPresenter {
     let queue = TranslationQueue()
@@ -114,6 +252,7 @@ private final class CaptionPresenter {
     private let onTiming: @MainActor @Sendable (CaptionTiming) -> Void
     private var timing = CaptionTiming()
     private var clockOrigin = 0.0
+    private var previewSource = ""
     private var preview = LiveCaption()
     private var previewDelay: Task<Void, Never>?
 
@@ -128,7 +267,11 @@ private final class CaptionPresenter {
         clockOrigin = ProcessInfo.processInfo.systemUptime - duration
     }
 
-    func receive(_ text: String, final: Bool, end: Double, translating: Bool, english: Bool) {
+    func receive(_ text: String, final: Bool, end: Double, translating: Bool, source: String) {
+        if previewSource != source {
+            preview = LiveCaption()
+            previewSource = source
+        }
         let now = ProcessInfo.processInfo.systemUptime
         let audioEnd = clockOrigin + end
         if text != preview.original {
@@ -137,10 +280,10 @@ private final class CaptionPresenter {
         }
         if translating {
             var request = text
-            if !final, english, text.last?.isLetter == true, let space = text.lastIndex(of: " ") {
+            if !final, source.hasPrefix("en"), text.last?.isLetter == true, let space = text.lastIndex(of: " ") {
                 request = String(text[..<space])
             }
-            queue.submit(request, final: final, audioEnd: audioEnd, now: now)
+            queue.submit(request, final: final, audioEnd: audioEnd, now: now, source: source)
         } else if final {
             timing.record(audioEnd: audioEnd, recognizedAt: now, translatedAt: nil)
             onTiming(timing)
@@ -161,7 +304,7 @@ private final class CaptionPresenter {
             timing.record(audioEnd: phrase.audioEnd, recognizedAt: phrase.recognizedAt,
                           translatedAt: ProcessInfo.processInfo.systemUptime)
             onTiming(timing)
-        } else if queue.currentID == phrase.id && preview.accept(translation, for: phrase.text), previewDelay == nil {
+        } else if phrase.source == previewSource && queue.currentID == phrase.id && preview.accept(translation, for: phrase.text), previewDelay == nil {
             render(preview.original, translation)
         }
     }

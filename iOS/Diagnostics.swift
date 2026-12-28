@@ -53,7 +53,7 @@ struct LatencyTest {
         let p95 = sorted.isEmpty ? "n/a" : String(sorted[(sorted.count * 95 - 1) / 100])
         let delta = battery >= 0 && level >= 0 ? String(Int(((level - battery) * 100).rounded())) : "n/a"
         return """
-        LiveCaptions build=\(build) source=\(options.source.rawValue) target=\(options.translationTarget ?? "original") compact=\(compact)
+        LiveCaptions build=\(build) source=\(options.spokenLanguages.map(\.rawValue).joined(separator: "+")) recognition=\(options.secondary == nil ? "single" : "dual") target=\(options.translationTarget ?? "original") compact=\(compact)
         completed=\(completed) elapsed_ms=\(Int(elapsed * 1000)) audio_ms=\(Int((audio - received) * 1000)) audible_ms=\(Int((sound - audible) * 1000))
         frames=\(frameCount - frames) battery_delta_pct=\(delta) thermal_end=\(heat) finals=\(sorted.count) p95_ms=\(p95)
         planned_s=\(duration.rawValue) thermal_peak=\(peak) readings=\(readings.count)
