@@ -1,0 +1,2 @@
+"NSSpeechRecognitionUsageDescription" = "Transcribe playback audio on this device to generate captions.";
+"NSMicrophoneUsageDescription" = "LiveCaptions uses playback audio. Keep the microphone off during screen sharing.";
