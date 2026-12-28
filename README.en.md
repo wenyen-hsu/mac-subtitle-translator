@@ -8,7 +8,7 @@ LiveCaptions is a macOS live-captioning and translation app. It captures audio f
 
 Invited testers can check for LiveCaptions 1.0 (build 12) in TestFlight. Choose English or Traditional Chinese for the interface, select the spoken and target languages, then download the required Apple speech and translation resources. For alternating English and Japanese, enable “Second language (beta)” to select between the two on device. Share the entire screen and switch to YouTube for bilingual or compact translation-only captions. Caption frames widen in landscape. Enable “Always use wide captions” before starting Picture in Picture to keep that layout. Run a 60-second check or a 30-minute thermal test and review the performance report before sending. The model, recording and installation instructions below apply to Mac.
 
-[How it works](iOS/README.md) · [Build 12 test checklist in Traditional Chinese](iOS/README.md#build-12-手機測試清單)
+[How it works](iOS/README.md) · [Build 12 test checklist in Traditional Chinese](iOS/README.md#build-12-手機測試清單) · [30-minute device results and mixed-language tests (Chinese)](iOS/Benchmarks/README.md)
 
 ## Features
 
