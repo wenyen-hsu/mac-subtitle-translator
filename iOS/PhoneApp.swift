@@ -19,8 +19,8 @@ struct Home: View {
     @AppStorage("phone.target") private var target = CaptionLanguage.chinese
     @AppStorage("phone.originalOnly") private var originalOnly = false
     @State private var confirmSharing = false
-    @State private var testing = false
-    private let pages = "https://github.com/wenyen-hsu/mac-subtitle-translator/blob/950e32cccf67a177d3e3e830bbbdc57fc2a7a173/iOS/"
+    @State private var pendingTest: TestDuration?
+    private let pages = "https://github.com/wenyen-hsu/mac-subtitle-translator/blob/0b22ba4a2345524bdfca724cd992e25d84ab1545/iOS/"
     @State private var preparing = false
     @State private var readyPair: String?
     private var pair: String { source.rawValue + "/" + (options.translationTarget ?? "") }
@@ -91,17 +91,17 @@ struct Home: View {
                         if session.active {
                             session.stop()
                         } else {
-                            testing = false
+                            pendingTest = nil
                             confirmSharing = true
                         }
                     } label: {
                         Label(captureTitle, systemImage: session.active ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).controlSize(.large).tint(session.active ? .red : .teal).disabled(session.stopping || (!session.active && (preparing || readyPair != pair)))
-                    DiagnosticControls(session: session, ready: !preparing && readyPair == pair) {
+                    DiagnosticControls(session: session, ready: !preparing && readyPair == pair) { duration in
                         if session.capturing {
-                            session.runTest(options)
+                            session.runTest(options, duration: duration)
                         } else {
-                            testing = true
+                            pendingTest = duration
                             confirmSharing = true
                         }
                     }
@@ -165,7 +165,7 @@ struct Home: View {
             Button(tr("取消", "Cancel"), role: .cancel) {}
             Button(tr("繼續分享", "Continue")) {
                 guard !preparing, readyPair == pair else { return }
-                if testing { session.runTest(options) } else { session.start(options) }
+                if let duration = pendingTest { session.runTest(options, duration: duration) } else { session.start(options) }
             }
         } message: {
             Text(tr("分享整個螢幕期間，其他 App 的聲音也可能被即時轉成字幕。請先暫停私人內容。只在本機處理音訊，不保存影音。可在這裡或點 iOS 分享指示停止。", "While sharing your entire screen, audio from other apps may be captioned. Pause private playback first. Audio is processed on this device. No recordings are saved. Stop here or via the iOS sharing indicator."))

@@ -90,6 +90,8 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
     override init() {
         super.init()
         picker.add(self)
+        NotificationCenter.default.addObserver(self, selector: #selector(thermalChanged),
+            name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
         video.onDismiss = { [weak self] in
             guard let self, self.capturing else { return }
             if self.video.keepListening {
@@ -107,9 +109,25 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
     private var testTimer: Task<Void, Never>?
     private var testOwnsCapture = false
 
-    func runTest(_ selection: CaptionOptions) {
+    @objc nonisolated private func thermalChanged() {
+        let heat = ProcessInfo.processInfo.thermalState.rawValue
+        Task { @MainActor [weak self] in self?.sampleTest(heat: heat) }
+    }
+
+    private func sampleTest(heat: Int = ProcessInfo.processInfo.thermalState.rawValue, final: Bool = false) {
+        guard let elapsed = test?.elapsed else { return }
+        let phone = UIDevice.current
+        test?.sample(seconds: elapsed, heat: heat, level: phone.batteryLevel, power: phone.batteryState.rawValue,
+                     audio: received, sound: audible, frameCount: video.frames, final: final)
+    }
+
+    private var testDuration = TestDuration.quick
+
+    func runTest(_ selection: CaptionOptions, duration: TestDuration) {
         guard testRemaining == nil else { return }
-        testRemaining = 60
+        testDuration = duration
+        reportPending = false
+        testRemaining = duration.rawValue
         testOwnsCapture = !active
         if !active { start(selection) }
         if startedAt > 0 { beginTest() }
@@ -117,18 +135,21 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
 
     private func beginTest() {
         guard testRemaining != nil, test == nil else { return }
-        test = LatencyTest(received: received, audible: audible, frames: video.frames, battery: UIDevice.current.batteryLevel)
+        test = LatencyTest(duration: testDuration, received: received, audible: audible, frames: video.frames, battery: UIDevice.current.batteryLevel)
+        sampleTest()
+        let limit = testDuration.rawValue
         testTimer = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, let elapsed = self.test?.elapsed else { return }
-                if elapsed >= 60 {
+                if elapsed >= Double(limit) {
                     let shouldStop = self.testOwnsCapture
                     self.finishTest(completed: true)
                     if shouldStop { self.stop() }
                     return
                 }
-                self.testRemaining = 60 - Int(elapsed)
+                self.sampleTest()
+                self.testRemaining = limit - Int(elapsed)
             }
         }
     }
@@ -138,6 +159,7 @@ final class Session: NSObject, ObservableObject, SCContentSharingPickerObserver,
         testTimer = nil
         testRemaining = nil
         testOwnsCapture = false
+        sampleTest(final: true)
         guard let test else { return }
         report = test.summary(options: options, compact: video.compact, audio: received, sound: audible,
                               frameCount: video.frames, level: UIDevice.current.batteryLevel,

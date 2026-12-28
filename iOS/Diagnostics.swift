@@ -2,9 +2,15 @@ import CaptureCore
 import MessageUI
 import SwiftUI
 
+enum TestDuration: Int {
+    case quick = 60
+    case thermal = 1800
+}
+
 /// Numeric samples only. Keep the report independent of captions and audio buffers.
 struct LatencyTest {
     let start = ProcessInfo.processInfo.systemUptime
+    let duration: TestDuration
     let received: Double
     let audible: Double
     let frames: Int
@@ -12,6 +18,25 @@ struct LatencyTest {
     private(set) var samples: [String] = []
     private(set) var delays: [Int] = []
     var elapsed: Double { ProcessInfo.processInfo.systemUptime - start }
+
+    private(set) var readings: [String] = []
+    private(set) var peak = 0
+    private var nextReading = 0
+    private var lastHeat: Int?
+    private var lastPower: Int?
+
+    mutating func sample(seconds: Double, heat: Int, level: Float, power: Int,
+                         audio: Double, sound: Double, frameCount: Int, final: Bool = false) {
+        guard final || Int(seconds) >= nextReading || lastHeat != heat || lastPower != power else { return }
+        nextReading = (Int(seconds) / 10 + 1) * 10
+        lastHeat = heat
+        lastPower = power
+        peak = max(peak, heat)
+        let percent = level < 0 ? "n/a" : String(Int((level * 100).rounded()))
+        let audioMS = Int(((audio - received) * 1000).rounded())
+        let soundMS = Int(((sound - audible) * 1000).rounded())
+        readings.append("\(Int(seconds * 1000)),\(heat),\(percent),\(power),\(audioMS),\(soundMS),\(frameCount - frames),\(delays.count)")
+    }
 
     mutating func record(_ timing: CaptionTiming, heat: Int) {
         guard let recognition = timing.recognition else { return }
@@ -31,8 +56,11 @@ struct LatencyTest {
         LiveCaptions build=\(build) source=\(options.source.rawValue) target=\(options.translationTarget ?? "original") compact=\(compact)
         completed=\(completed) elapsed_ms=\(Int(elapsed * 1000)) audio_ms=\(Int((audio - received) * 1000)) audible_ms=\(Int((sound - audible) * 1000))
         frames=\(frameCount - frames) battery_delta_pct=\(delta) thermal_end=\(heat) finals=\(sorted.count) p95_ms=\(p95)
+        planned_s=\(duration.rawValue) thermal_peak=\(peak) readings=\(readings.count)
         elapsed_ms,recognition_ms,translation_total_ms,thermal
         \(samples.joined(separator: "\n"))
+        elapsed_ms,thermal,battery_pct,power,audio_ms,audible_ms,frames,finals
+        \(readings.joined(separator: "\n"))
         """
     }
 }
@@ -40,7 +68,7 @@ struct LatencyTest {
 struct DiagnosticControls: View {
     @ObservedObject var session: Session
     let ready: Bool
-    let start: () -> Void
+    let start: (TestDuration) -> Void
     @Environment(\.scenePhase) private var phase
     @State private var composing = false
     private var recipient: String {
@@ -53,9 +81,11 @@ struct DiagnosticControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let remaining = session.testRemaining {
-                Text(tr("測試剩餘 \(remaining) 秒", "Testing · \(remaining)s remaining")).monospacedDigit()
+                Text(String(format: tr("測試剩餘 %02d:%02d", "Testing · %02d:%02d"), remaining / 60, remaining % 60)).monospacedDigit()
             } else {
-                Button(tr("一鍵測試（60 秒）", "Run 60-second test")) { start() }
+                Button(tr("一鍵測試（60 秒）", "Run 60-second test")) { start(.quick) }
+                    .disabled(session.active ? !session.capturing : !ready)
+                Button(tr("發熱測試（30 分鐘）", "Thermal test (30 min)")) { start(.thermal) }
                     .disabled(session.active ? !session.capturing : !ready)
                 if !session.report.isEmpty {
                     Text(session.report.components(separatedBy: "\nelapsed_ms,")[0])
@@ -72,8 +102,8 @@ struct DiagnosticControls: View {
                     }
                 }
             }
-            Text(tr("測試會保留既有擷取，若由測試啟動則到時停止。只記錄語言、時間與效能，分享前請確認內容及收件人。",
-                    "An existing capture continues. Capture started by the test stops automatically. Review the report and recipient before sharing."))
+            Text(tr("測試會保留既有擷取，若由測試啟動則到時停止。每 10 秒記錄熱狀態及電量，分享前請確認內容及收件人。",
+                    "An existing capture continues. Capture started by the test stops automatically. Thermal state and battery are sampled every 10 seconds. Review the report and recipient before sharing."))
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .onChange(of: phase, initial: true) { _, _ in offerMail() }
