@@ -44,7 +44,10 @@ struct DiagnosticControls: View {
     @Environment(\.scenePhase) private var phase
     @State private var composing = false
     private var recipient: String {
-        Bundle.main.object(forInfoDictionaryKey: "FeedbackEmail") as? String ?? ""
+        let email = (Bundle.main.object(forInfoDictionaryKey: "FeedbackEmail") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !email.lowercased().hasSuffix("@tahoo.com.tw") else { return "" }
+        return email
     }
 
     var body: some View {
@@ -57,6 +60,10 @@ struct DiagnosticControls: View {
                 if !session.report.isEmpty {
                     Text(session.report.components(separatedBy: "\nelapsed_ms,")[0])
                         .font(.caption.monospaced()).textSelection(.enabled)
+                    if canMail {
+                        Text(tr("收件人：", "To: ") + recipient)
+                            .font(.footnote).textSelection(.enabled)
+                    }
                     HStack {
                         if canMail {
                             Button(tr("寄送報告", "Email report")) { composing = true }
@@ -65,8 +72,8 @@ struct DiagnosticControls: View {
                     }
                 }
             }
-            Text(tr("測試會保留既有擷取，若由測試啟動則到時停止。只記錄語言、時間與效能，回到 App 可確認寄至回饋信箱。",
-                    "An existing capture continues. Capture started by the test stops automatically. Review and send language, timing and performance data to the feedback inbox on return."))
+            Text(tr("測試會保留既有擷取，若由測試啟動則到時停止。只記錄語言、時間與效能，分享前請確認內容及收件人。",
+                    "An existing capture continues. Capture started by the test stops automatically. Review the report and recipient before sharing."))
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .onChange(of: phase, initial: true) { _, _ in offerMail() }
